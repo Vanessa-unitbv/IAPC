@@ -14,6 +14,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PdfTextExtractorTest {
 
@@ -52,5 +53,51 @@ class PdfTextExtractorTest {
     void rejectsBytesThatAreNotAPdf() {
         byte[] html = "<html><body>Not a PDF</body></html>".getBytes(StandardCharsets.UTF_8);
         assertThrows(IOException.class, () -> new PdfTextExtractor().extract(html, "fake.pdf"));
+    }
+
+    @Test
+    void autoModeUsesLegacyOutputForSingleColumnPages() throws IOException {
+        byte[] pdf = pdfWithPages("Deposits are guaranteed up to 100000 EUR",
+                "Card fees are listed on the second page");
+
+        assertEquals(new PdfTextExtractor(true).extract(pdf, "single-column.pdf"),
+                new PdfTextExtractor(true, PdfTextExtractor.LayoutMode.AUTO).extract(pdf, "single-column.pdf"));
+    }
+
+    @Test
+    void autoModeReadsTwoColumnTextColumnByColumn() throws IOException {
+        byte[] pdf = pdfWithTwoColumns();
+        List<StructureAwareSplitter.PageText> pages =
+                new PdfTextExtractor(true, PdfTextExtractor.LayoutMode.AUTO).extract(pdf, "two-column.pdf");
+
+        assertEquals(1, pages.size());
+        String text = pages.get(0).text();
+        assertTrue(text.indexOf("LEFT LINE 1") < text.indexOf("LEFT LINE 8"));
+        assertTrue(text.indexOf("LEFT LINE 8") < text.indexOf("RIGHT LINE 1"));
+    }
+
+    private static byte[] pdfWithTwoColumns() throws IOException {
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            try (PDPageContentStream content = new PDPageContentStream(doc, page)) {
+                for (int i = 0; i < 8; i++) {
+                    content.beginText();
+                    content.setFont(font, 12);
+                    content.newLineAtOffset(72, 700 - i * 24);
+                    content.showText("LEFT LINE " + (i + 1) + " CONTINUES HERE");
+                    content.endText();
+
+                    content.beginText();
+                    content.setFont(font, 12);
+                    content.newLineAtOffset(340, 700 - i * 24);
+                    content.showText("RIGHT LINE " + (i + 1) + " CONTINUES HERE");
+                    content.endText();
+                }
+            }
+            doc.save(out);
+            return out.toByteArray();
+        }
     }
 }

@@ -139,6 +139,7 @@ services:
       INGEST_RESOURCES_DIR: "/data/resources"
       CHUNK_SIZE: "${CHUNK_SIZE:-800}"
       CHUNK_OVERLAP: "${CHUNK_OVERLAP:-100}"
+      PDF_LAYOUT_MODE: "${PDF_LAYOUT_MODE:-LEGACY}"
     volumes:
       # External resource folder managed by the user, outside the automation.
       - ./resources:/data/resources:ro

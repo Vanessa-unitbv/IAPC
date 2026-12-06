@@ -51,14 +51,43 @@ Always build from the repository root (the modules depend on `rag-common`):
 ./mvnw -pl ingest-static -am verify    # one module and what it depends on
 ```
 
-Unit tests need no infrastructure. Context-based integration tests are skipped unless `RUN_INTEGRATION_TESTS=true`
-is set. `ChunkWriterUpdateIntegrationTest` requires PostgreSQL, stubs vector-store writes, and makes no LLM API calls.
+Unit tests need no infrastructure. Context-based integration tests are **skipped** unless `RUN_INTEGRATION_TESTS=true`
+is set, so a plain `./mvnw verify` (and the GitHub Actions build) does not run them. They need PostgreSQL, so start
+it first; they stub vector-store writes and make no LLM API calls:
+
+```bash
+docker compose up -d pgvector
+RUN_INTEGRATION_TESTS=true ./mvnw -pl ingest-static -am test
+# Windows PowerShell: $env:RUN_INTEGRATION_TESTS="true"; .\mvnw.cmd -pl ingest-static -am test
+```
+
+`ChunkWriterUpdateIntegrationTest` covers the Story 1 update process against the real database: the chunk count
+after an update, the version increment, skipping an unchanged file, and a failure mid-update leaving the previous
+version intact. Check that its report says `Tests run: 6, ... Skipped: 0`; skipped means the variable was not set.
 GitHub Actions runs `mvn verify` on every pull request.
 
 ## Configuration
 
 All settings come from environment variables with the same names locally and in Docker; `.env.example` lists
 and documents every one of them. Never commit `.env`. Add any new setting to `.env.example` in the same PR.
+
+### Chunking and embedding settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CHUNK_SIZE` | `800` | Maximum chunk size, in **tokens** (cl100k_base). The splitter cuts at headings, paragraphs and sentences, so most chunks are shorter. |
+| `CHUNK_OVERLAP` | `100` | Tokens repeated from the end of one chunk at the start of the next, so a sentence cut at a boundary keeps its context. Must be smaller than `CHUNK_SIZE`. |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | Model used to embed the chunks (Spring AI `spring.ai.openai.embedding.options.model`). |
+| `EMBEDDING_DIMENSIONS` | `1536` | Vector size of the `vector_store.embedding` column. It must match the model. |
+| `PDF_LAYOUT_MODE` | `LEGACY` | Static PDF extraction: `LEGACY` keeps the plain PDFBox ordering; `AUTO` detects columns and tables per page (recommended for multi-column and table PDFs). |
+
+The values used are written into every chunk (`chunk_size`, `chunk_overlap`, `embedding_model`) and into its
+`ingest_fingerprint`. Changing `CHUNK_SIZE`, `CHUNK_OVERLAP`, `EMBEDDING_MODEL` or `PDF_LAYOUT_MODE` therefore
+re-indexes every PDF on the next `POST /ingest/static/run`, with no need to clear the database. The documents keep
+their version number, because their content did not change.
+
+Changing `EMBEDDING_DIMENSIONS` is different: the column type changes, so the `vector_store` table has to be
+recreated (`docker compose down -v` drops the database volume) before ingesting again.
 
 ## Chunk metadata contract
 
@@ -84,6 +113,21 @@ Add a key there before using it in any service.
 | POST | `/ingest/static/run` | Ingest every PDF in `INGEST_RESOURCES_DIR`; unchanged files are skipped |
 | GET | `/ingest/static/sample?n=20` | Random chunks with quality flags, for the manual check |
 | GET | `/ingest/static/status` | Service status |
+
+How a run treats each PDF in the folder (`doc_id` is the file name):
+
+- **new file**: stored as version 1 (`ingested_new`);
+- **unchanged file**: same SHA-256 checksum and same settings, so it is skipped without being parsed (`skipped_unchanged`);
+- **changed file** (different checksum, even a single changed word): stored as version N+1 (`updated`);
+- **same file, settings changed**: re-indexed with its version kept (`updated`).
+
+The response's `versions` field gives the current version of every file. An update deletes the old chunks and
+stores the new ones in one transaction, under a per-document lock. A query sees either the old chunks or the new
+ones, never a mix and never nothing; if the update fails, the transaction rolls back and the previous version stays.
+Static PDFs keep only their latest version, unlike Story 2 sources.
+
+To check it by hand: change a word in a PDF in `resources/`, call `POST /ingest/static/run`, and the file is
+listed under `updated` with its version raised by one.
 
 ## Story 2 endpoints (`ingest-dynamic`)
 

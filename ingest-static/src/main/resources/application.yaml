@@ -34,6 +34,7 @@ app:
     resources-dir: ${INGEST_RESOURCES_DIR:./resources}
     chunk-size: ${CHUNK_SIZE:800}
     chunk-overlap: ${CHUNK_OVERLAP:100}
+    layout-mode: ${PDF_LAYOUT_MODE:LEGACY}
     # Follows the model Spring AI actually uses, so the metadata and the ingestion fingerprint
     # change whenever the model changes, which triggers a re-index.
     embedding-model: ${spring.ai.openai.embedding.options.model:text-embedding-3-small}

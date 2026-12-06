@@ -7,7 +7,10 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * Extracts text page by page with PDFBox.
@@ -19,17 +22,25 @@ import java.util.List;
  */
 public class PdfTextExtractor {
 
+    public enum LayoutMode { LEGACY, AUTO }
+
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PdfTextExtractor.class);
 
     private final boolean sortByPosition;
+    private final LayoutMode layoutMode;
 
     /** Default keeps the previous behaviour (sorting enabled). */
     public PdfTextExtractor() {
-        this(true);
+        this(true, LayoutMode.LEGACY);
     }
 
     public PdfTextExtractor(boolean sortByPosition) {
+        this(sortByPosition, LayoutMode.LEGACY);
+    }
+
+    public PdfTextExtractor(boolean sortByPosition, LayoutMode layoutMode) {
         this.sortByPosition = sortByPosition;
+        this.layoutMode = Objects.requireNonNull(layoutMode, "layoutMode");
     }
 
     /** A PDF file on disk (Story 1). */
@@ -47,20 +58,48 @@ public class PdfTextExtractor {
     }
 
     private List<StructureAwareSplitter.PageText> extract(PDDocument doc, String name) throws IOException {
-        List<StructureAwareSplitter.PageText> pages = new ArrayList<>();
+        List<String> raws = new ArrayList<>();
+        PageLayoutExtractor layout = layoutMode == LayoutMode.AUTO ? new PageLayoutExtractor() : null;
+        Map<PageLayoutExtractor.Kind, Integer> layouts = new EnumMap<>(PageLayoutExtractor.Kind.class);
+        int legacyFallbackPages = 0;
         int total = doc.getNumberOfPages();
         for (int page = 1; page <= total; page++) {
-            PDFTextStripper stripper = new PDFTextStripper();
-            stripper.setSortByPosition(sortByPosition);
-            stripper.setStartPage(page);
-            stripper.setEndPage(page);
-            String text = TextCleaner.clean(stripper.getText(doc));
-            pages.add(new StructureAwareSplitter.PageText(page, text));
+            String raw;
+            if (layout == null) {
+                raw = legacyText(doc, page);
+            } else {
+                PageLayoutExtractor.Result result = layout.analyze(doc, page);
+                layouts.merge(result.kind(), 1, Integer::sum);
+                raw = result.text();
+                if (raw == null || raw.isBlank()) {
+                    raw = legacyText(doc, page);
+                    legacyFallbackPages++;
+                }
+                log.debug("{} page {}: {} ({} columns)", name, page, result.kind(), result.columns());
+            }
+            raws.add(raw);
+        }
+        // the whole document decides how a word split by a line-end hyphen is rejoined
+        String vocabulary = String.join("\n", raws);
+        List<StructureAwareSplitter.PageText> pages = new ArrayList<>();
+        for (int i = 0; i < raws.size(); i++) {
+            pages.add(new StructureAwareSplitter.PageText(i + 1, TextCleaner.clean(raws.get(i), vocabulary)));
+        }
+        if (layout != null) {
+            log.info("{}: page layouts {}, legacy fallback pages {}", name, layouts, legacyFallbackPages);
         }
         PageNoiseFilter.Result filtered = PageNoiseFilter.apply(pages);
         if (filtered.removedLines() > 0) {
             log.info("{}: removed {} repeated header/footer/page-number lines", name, filtered.removedLines());
         }
         return filtered.pages();
+    }
+
+    private String legacyText(PDDocument doc, int page) throws IOException {
+        PDFTextStripper stripper = new PDFTextStripper();
+        stripper.setSortByPosition(sortByPosition);
+        stripper.setStartPage(page);
+        stripper.setEndPage(page);
+        return stripper.getText(doc);
     }
 }
