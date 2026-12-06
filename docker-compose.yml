@@ -215,8 +215,18 @@ services:
     container_name: retrieval-post
     environment:
       <<: *rag-env
+      # Task 1: retrieve the top-N, rerank with the cross-encoder, keep the top-k.
+      RERANKER_URL: "http://reranker:80"
+      RERANKER_MODEL: "${RERANKER_MODEL:-BAAI/bge-reranker-base}"
+      RERANKER_MODEL_REVISION: "${RERANKER_MODEL_REVISION:-2cfc18c9415c912f9d8155881c133215df768a70}"
+      RERANK_ENABLED: "${RERANK_ENABLED:-true}"
+      RERANK_TIMEOUT_SECONDS: "${RERANK_TIMEOUT_SECONDS:-30}"
+      RERANK_MAX_PASSAGE_CHARS: "${RERANK_MAX_PASSAGE_CHARS:-1600}"
+      RERANK_CANDIDATES: "${RERANK_CANDIDATES:-20}"
       RERANK_TOP_K: "${RERANK_TOP_K:-5}"
+      # Task 2: neighbor stitching.
       STITCH_TOKEN_BUDGET: "${STITCH_TOKEN_BUDGET:-2000}"
+      STITCH_WINDOW: "${STITCH_WINDOW:-1}"
     depends_on:
       eureka-server:
         condition: service_healthy
@@ -224,6 +234,33 @@ services:
         condition: service_healthy
       ingest-static:
         condition: service_healthy
+      # Not "healthy": if the reranker is still downloading its model, retrieval-post keeps the vector order.
+      reranker:
+        condition: service_started
+
+  # Story 4, Task 1: cross-encoder reranker served by Hugging Face Text Embeddings Inference (CPU).
+  # Model and revision are pinned; the first start downloads the model (~1.1 GB) into the reranker-models volume.
+  reranker:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    container_name: reranker
+    restart: unless-stopped
+    networks: [rag-net]
+    command:
+      - "--model-id"
+      - "${RERANKER_MODEL:-BAAI/bge-reranker-base}"
+      - "--revision"
+      - "${RERANKER_MODEL_REVISION:-2cfc18c9415c912f9d8155881c133215df768a70}"
+      - "--auto-truncate"
+      # One tokenizer copy per worker: the default (one per CPU core) alone can fill the memory limit.
+      - "--tokenization-workers"
+      - "4"
+    volumes:
+      - reranker-models:/data
+    ports:
+      # localhost only, for retrieval-post run from the IDE (RERANKER_URL=http://localhost:8085).
+      - "127.0.0.1:${RERANKER_PORT:-8085}:80"
+    # With 2 GB the container was killed while loading the model (exit code 137).
+    mem_limit: 4g
 
 # ---------- Network and storage ----------
 
@@ -233,3 +270,4 @@ networks:
 
 volumes:
   pgdata:
+  reranker-models:

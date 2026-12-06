@@ -17,7 +17,7 @@ Epic 1 (RAG) is due on **December 7**.
 | `retrieval-pre` | Story 3: metadata filters, query normalization | 8083 | T1, T2 (Vanessa) |
 | `retrieval-post` | Story 4: reranking, neighbor stitching | 8084 | T1, T2 (Valentina) |
 
-`retrieval-post` is a skeleton for now (health check and Eureka registration only).
+Story 4 also runs a `reranker` container (Hugging Face Text Embeddings Inference) that serves the cross-encoder.
 
 In Docker every service listens on 8080 inside its container and is reached through the gateway:
 `http://localhost:8080/<module>/...`, for example `POST http://localhost:8080/ingest-static/ingest/static/run`.
@@ -249,6 +249,113 @@ courtesy phrase follows it. If nothing would be left (*Please?*), only rules 1-5
   `query normalized: original="..." normalized="..." rules=[...]`. The original is escaped (`\n`, `\"`, `\u0000`),
   so a query cannot forge log lines. The response also returns `query` (the original), `normalized_query` and
   `normalization_rules`.
+
+## Story 4 endpoints (`retrieval-post`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/retrieval/context?q=...&<filters>` | Top-20 from the vector search, reranked to the top 5, stitched into context blocks |
+| GET | `/retrieval/context?q=...&rerank=false` | The same without the reranker (vector-search order), to compare |
+| POST | `/retrieval/eval/rerank` | Golden set: recall@k and MRR@k with and without reranking, and the reranker's latency |
+| GET | `/retrieval/status` | Settings, and the model the reranker container actually serves |
+
+Through the gateway: `http://localhost:8080/retrieval-post/retrieval/context?q=...`. Optional parameters: `k` (kept
+after reranking, 1-20, default `RERANK_TOP_K`=5), `n` (retrieved before reranking, k-50, default
+`RERANK_CANDIDATES`=20), `budget` (tokens of the stitched context, default `STITCH_TOKEN_BUDGET`=2000) and `rerank`.
+Every other parameter is a Story 3 filter and is passed on to retrieval-pre unchanged (for example
+`source_type=static`), so the query is normalized and filtered exactly as in Story 3: by default only the latest
+version of each document is searched.
+
+A request goes through three steps:
+
+1. **Candidates**: retrieval-pre returns the top-N chunks for the question (found through Eureka).
+2. **Rerank (Task 1)**: a cross-encoder reads the question together with each chunk, scores it, and the best k are
+   kept. The response shows each result's `rank`, its `original_rank` in the vector search, `rerank_score` and
+   `vector_score`.
+3. **Stitch (Task 2)**: each kept chunk is extended with its neighbors and merged into `context.blocks` within the
+   token budget.
+
+### Reranker (Task 1)
+
+- **Model**: [`BAAI/bge-reranker-base`](https://huggingface.co/BAAI/bge-reranker-base), a multilingual
+  (XLM-RoBERTa) cross-encoder under the MIT license, served by Text Embeddings Inference
+  (`ghcr.io/huggingface/text-embeddings-inference:cpu-1.9`) in the `reranker` container.
+- **Pinned version**: the container loads revision `2cfc18c9415c912f9d8155881c133215df768a70` of the model
+  (`RERANKER_MODEL_REVISION`). `GET /retrieval/status` shows the model and revision it actually serves, and
+  `"pinned": true` when they match the configuration.
+- **First start**: the container downloads the model (about 1.1 GB) into the `reranker-models` volume; later starts
+  reuse it. Until it is ready, requests still work with the vector-search order.
+- **Fallback**: if the reranker is down, slower than `RERANK_TIMEOUT_SECONDS` (30) or answers something invalid,
+  the original order is kept. The response then has `reranker.applied: false` and a `fallback_reason`, and a
+  warning is logged. `RERANK_ENABLED=false` switches the reranker off.
+- **Long chunks**: the model reads at most 512 tokens (about 1,800 characters), while chunks have up to 800. A
+  longer chunk is therefore scored on its most relevant window of 1,600 characters (`RERANK_MAX_PASSAGE_CHARS`):
+  the window with the most words of the question (`PassageSelector`). Without it, an answer near the end of a chunk
+  was cut off before the model could read it. The full chunk is still returned.
+- **Memory**: the `reranker` container may use up to 4 GB; with 2 GB it was killed while loading the model.
+- **Latency**: every response reports `reranker.latency_ms`, and the evaluation reports the average, p50, p95 and
+  maximum. See the results below.
+
+### Neighbor stitching (Task 2)
+
+- Each kept chunk is extended with the chunks just before and after it (`chunk_index` ± `STITCH_WINDOW`, default
+  1). The neighbors are read from `vector_store` with the same `doc_id` **and** `version` as the hit, so stitching
+  never crosses document boundaries and never mixes two versions of a document.
+- Consecutive chunks are merged into one block. The splitter repeats the end of each chunk at the start of the next
+  one (`CHUNK_OVERLAP`); that repeated text is found exactly and kept only once.
+- The token budget is never exceeded. The kept chunks are placed first, best rank first. Then neighbors are added,
+  again best hit first, only while they fit. A hit that does not fit is left out and listed in
+  `context.skipped_hits`.
+- The first chunk of a document has no previous neighbor, the last one has no next neighbor, and a single-chunk
+  document is returned as it is. If the neighbors cannot be read, the hit is still returned and
+  `context.warnings` says why.
+- Each block has `doc_id`, `version`, `source`, its chunk range (`chunk_from`-`chunk_to`), its pages
+  (`page_start`-`page_end`), the ranks of the hits inside it (`hit_ranks`) and its `tokens`.
+
+### Evaluation
+
+The golden set
+[`retrieval-post/src/main/resources/eval/golden-set.json`](retrieval-post/src/main/resources/eval/golden-set.json)
+has 30 questions, in English and Romanian, about the five PDFs in `resources/` and the three Story 2 sources. Each
+question lists the documents that answer it and a phrase from the answering passage. A retrieved chunk counts as
+relevant when it comes from one of those documents and contains the phrase (case and spacing are ignored).
+
+For every question the same top-20 candidates are scored twice: in vector order and after reranking.
+
+- **recall@k**: the share of questions with at least one relevant chunk in the top k.
+- **MRR@k**: the average of 1 / the rank of the first relevant chunk in the top k, or 0 when there is none.
+- **candidate_recall**: the share of questions with a relevant chunk anywhere in the top 20. Reranking only
+  reorders the candidates, so this is the most it can reach.
+
+To run it, ingest first (Story 1 `POST /ingest-static/ingest/static/run` and Story 2
+`POST /ingest-dynamic/ingest/dynamic/run`). Check that `.env` has `SIMILARITY_THRESHOLD=0.30` as in
+`.env.example`: an older `.env` with 0.70 makes retrieval-pre return almost nothing, and the report then shows those
+questions under `no_candidates`. Then:
+
+```bash
+curl -X POST "http://localhost:8080/retrieval-post/retrieval/eval/rerank"
+```
+
+#### Results
+
+Run on 6 December 2026: 30 questions, top 20 candidates, top 5 kept, `BAAI/bge-reranker-base` at the pinned
+revision, CPU only (Docker Desktop on a laptop).
+
+| | recall@5 | MRR@5 |
+|---|---|---|
+| Vector search only | 0.967 | 0.768 |
+| With the reranker | **1.000** | **0.942** |
+| Change | +0.033 | +0.174 |
+
+- `candidate_recall` is 1.0: every answer was among the 20 candidates, and reranking moved it up. For example,
+  *By how much do loan spreads rise…* went from rank 10 (outside the top 5) to 1, *Singapore* from 5 to 1 and the
+  coverage limit from 3 to 1. One question lost ground: *Is there an extra fee for urgent payments?* went from 1 to 4.
+- Before long chunks were scored on their most relevant window, the same run gave recall@5 0.933 and MRR@5 0.792:
+  answers near the end of a chunk were cut off at the model's 512 tokens.
+- **Added latency**: reranking takes 3.0 s on average per request (p50 3.4 s, p95 4.0 s, max 4.4 s) for 20
+  candidates on CPU, and well under a second when retrieval returns only a few candidates. `RERANK_CANDIDATES`
+  trades recall for speed; a GPU would cut it to tens of milliseconds.
+- No fallbacks and no questions without candidates.
 
 ## Demo: Postman collection for Stories 1 and 3
 

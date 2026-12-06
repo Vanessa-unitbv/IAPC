@@ -1,5 +1,5 @@
-# Story 4: post-retrieval (reranking, neighbor stitching, citations, evaluation)
-# Skeleton: health check and Eureka registration only. Port 8080 in Docker (SERVER_PORT), 8084 when run locally.
+# Story 4: post-retrieval (reranking, neighbor stitching).
+# Variable names match .env.example and docker-compose.yml. Port 8080 in Docker (SERVER_PORT), 8084 when run locally.
 server:
   port: 8084
 
@@ -8,12 +8,43 @@ spring:
     import: optional:file:.env[.properties],optional:file:../.env[.properties]
   application:
     name: retrieval-post
+  datasource:
+    # Read-only: neighbor chunks for stitching come straight from vector_store.
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:ragdb}
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
 
 app:
-  rerank:
+  pipeline:
+    # Candidates come from retrieval-pre (Story 3: normalization and filters), looked up in Eureka.
+    # RETRIEVAL_PRE_URL (e.g. http://localhost:8083) gives a fixed address instead.
+    retrieval-pre-service-id: retrieval-pre
+    retrieval-pre-url: ${RETRIEVAL_PRE_URL:}
+    retrieval-pre-timeout-seconds: 30
+    # Task 1: retrieve a wider top-N, rerank, keep the top-k.
+    candidates: ${RERANK_CANDIDATES:20}
+    max-candidates: 50
     top-k: ${RERANK_TOP_K:5}
+    max-top-k: 20
+    golden-set: classpath:eval/golden-set.json
+  rerank:
+    enabled: ${RERANK_ENABLED:true}
+    # Text Embeddings Inference (container "reranker"); http://localhost:8085 when the service runs from the IDE.
+    url: ${RERANKER_URL:http://localhost:8085}
+    # Must match what the container serves; GET /retrieval/status compares them.
+    model: ${RERANKER_MODEL:BAAI/bge-reranker-base}
+    revision: ${RERANKER_MODEL_REVISION:2cfc18c9415c912f9d8155881c133215df768a70}
+    timeout-seconds: ${RERANK_TIMEOUT_SECONDS:30}
+    batch-size: 32
+    # The model reads at most 512 tokens: longer chunks are scored on their most relevant window of this many
+    # characters (the full chunk is still returned). 0 sends chunks whole.
+    max-passage-chars: ${RERANK_MAX_PASSAGE_CHARS:1600}
   stitch:
+    # Task 2: maximum tokens of the stitched context, and neighbors on each side of a hit.
     token-budget: ${STITCH_TOKEN_BUDGET:2000}
+    max-token-budget: 8000
+    window: ${STITCH_WINDOW:1}
+    min-overlap-chars: 20
 
 eureka:
   client:
