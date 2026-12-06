@@ -193,7 +193,7 @@ services:
     environment:
       <<: *rag-env
       RETRIEVAL_TOP_K: "${RETRIEVAL_TOP_K:-20}"
-      SIMILARITY_THRESHOLD: "${SIMILARITY_THRESHOLD:-0.70}"
+      SIMILARITY_THRESHOLD: "${SIMILARITY_THRESHOLD:-0.30}"
       QUERY_EXPANSION_VARIANTS: "${QUERY_EXPANSION_VARIANTS:-3}"
     depends_on:
       eureka-server:

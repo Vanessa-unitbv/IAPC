@@ -12,11 +12,26 @@
 	<version>0.0.1-SNAPSHOT</version>
 	<description>Story 3: pre-retrieval (metadata filters, query normalization, expansion)</description>
 
-	<!-- Skeleton: add the Spring AI / pgvector starters when the story needs them (versions come from the root pom). -->
+	<!-- Versions come from the root pom (Spring Boot parent, Spring AI and Spring Cloud BOMs). -->
 	<dependencies>
 		<dependency>
 			<groupId>com.edupulse</groupId>
 			<artifactId>rag-common</artifactId>
+		</dependency>
+		<dependency>
+			<!-- embeds the query text -->
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-model-openai</artifactId>
+		</dependency>
+		<dependency>
+			<!-- similarity search in vector_store; the table is created by ingest-static -->
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-vector-store-pgvector</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

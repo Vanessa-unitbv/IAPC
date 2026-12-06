@@ -1,0 +1,1431 @@
+{
+  "info": {
+    "name": "IAPC - Story 1 and Story 3 demo",
+    "description": "Demonstrates Story 1 (static PDF ingestion and updates, ingest-static) and Story 3 (safe metadata filtering and query normalization, retrieval-pre). Every request goes through the API gateway ({{gateway}}, default http://localhost:8080) and has tests.\n\nPrerequisites: `docker compose up -d` with LLM_API_KEY set in .env, and the demo PDFs in resources/.\n\nRun the folders in order: Story 1 ingests the PDFs that Story 3 searches. Request 1.5 needs a manual step (change a PDF) to show an update; without it, it checks that nothing changed. Run everything with the Collection Runner or `npx newman run postman/IAPC-story1-story3.postman_collection.json`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Story 1 - PDF ingestion (ingest-static)",
+      "item": [
+        {
+          "name": "Task 1 - Ingestion, metadata, no duplicates, quality",
+          "item": [
+            {
+              "name": "1.0 Service status",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"service is READY\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.status).to.eql(\"READY\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "ingest-static is up and reachable through the gateway.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-static/ingest/static/status",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-static",
+                    "ingest",
+                    "static",
+                    "status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "1.1 Run ingestion (end to end)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every PDF is ingested without failures\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.failed).to.eql([]);",
+                      "    var files = Object.keys(body.versions);",
+                      "    pm.expect(files.length).to.be.at.least(2);",
+                      "    files.forEach(function (f) { pm.expect(body.versions[f]).to.be.at.least(1); });",
+                      "});",
+                      "pm.test(\"the configurable settings are reported\", function () {",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body).to.have.property(\"chunk_size_tokens\");",
+                      "    pm.expect(body).to.have.property(\"chunk_overlap_tokens\");",
+                      "    pm.expect(body).to.have.property(\"embedding_model\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "description": "Ingests every PDF in resources/: extraction (tables and columns), splitting, embedding, storage. The response shows the chunking settings in use (CHUNK_SIZE, CHUNK_OVERLAP, EMBEDDING_MODEL, configurable in .env) and the version of every file. The first run lists the files under ingested_new; later runs list unchanged files under skipped_unchanged.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-static/ingest/static/run",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-static",
+                    "ingest",
+                    "static",
+                    "run"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "1.2 Run again: no duplicates",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every file is skipped, nothing is written\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.ingested_new).to.eql([]);",
+                      "    pm.expect(body.updated).to.eql([]);",
+                      "    pm.expect(body.failed).to.eql([]);",
+                      "    pm.expect(body.skipped_unchanged.length).to.eql(Object.keys(body.versions).length);",
+                      "});",
+                      "pm.collectionVariables.set(\"versionsBefore\", JSON.stringify(pm.response.json().versions));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "description": "Re-running on the same files is a no-op: every file is skipped because its checksum and settings are unchanged, so no chunk is written twice. The versions are remembered for request 1.5.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-static/ingest/static/run",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-static",
+                    "ingest",
+                    "static",
+                    "run"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "1.3 Sample 20 random chunks (manual check)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"20 chunks, none flagged\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.length).to.eql(20);",
+                      "    body.forEach(function (c) { pm.expect(c.flags).to.eql([]); });",
+                      "});",
+                      "pm.test(\"every chunk has doc_id, version, source, page, chunk_index, checksum\", function () {",
+                      "    const body = pm.response.json();",
+                      "    var keys = [\"doc_id\", \"version\", \"source\", \"page\", \"chunk_index\", \"checksum\"];",
+                      "    body.forEach(function (c) {",
+                      "        var md = JSON.parse(c.metadata);",
+                      "        keys.forEach(function (k) { pm.expect(md).to.have.property(k); });",
+                      "    });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "20 random chunks for the manual quality check, with automatic flags (replacement characters, control characters, mojibake, very short text, very long words). Read the content: it should be clean text, table rows as 'cell | cell'. Every chunk carries the full metadata schema.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-static/ingest/static/sample?n=20",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-static",
+                    "ingest",
+                    "static",
+                    "sample"
+                  ],
+                  "query": [
+                    {
+                      "key": "n",
+                      "value": "20"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "1.4a Table PDF: fee table stored row by row",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the chunk contains table rows\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.count).to.eql(1);",
+                      "    var rows = body.results[0].text.split(\"\\n\").filter(function (l) { return l.indexOf(\" | \") >= 0; });",
+                      "    pm.expect(rows.length).to.be.at.least(5);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "The Garanti fee document is a ruled table. Its chunks hold one table row per line, cells separated by ' | ', so a row's service, description and fee stay together.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=cash%20withdrawal%20fee&k=1&doc_id=standard-current-account-eur.pdf",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "cash%20withdrawal%20fee"
+                    },
+                    {
+                      "key": "k",
+                      "value": "1"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "standard-current-account-eur.pdf"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "1.4b Table PDF: multi-page matrix with its header",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the chunk contains the table header and rows\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.count).to.eql(1);",
+                      "    pm.expect(body.results[0].text).to.include(\"CGAP REPRESENTATIVE | STRUCTURE\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "The CGAP document is a table spread over 12 pages. The header row is repeated with the rows of every page, so each chunk can be understood on its own.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=USAID%20funding%20instruments%20for%20MFIs&k=1&doc_id=How%20CGAP%20Member%20Donors%20Fund%20Microfinance%20Institutions.pdf",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "USAID%20funding%20instruments%20for%20MFIs"
+                    },
+                    {
+                      "key": "k",
+                      "value": "1"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "How%20CGAP%20Member%20Donors%20Fund%20Microfinance%20Institutions.pdf"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "1.4c Multi-column PDF: text read column by column",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"a clean chunk is found\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.count).to.eql(1);",
+                      "    pm.expect(body.results[0].text).to.not.include(\"\\ufffd\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "The banking agents note is laid out in columns with a sidebar. The chunk reads as continuous sentences, not as lines mixed from neighbouring columns.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=agent%20due%20diligence%20and%20liability%20of%20the%20bank&k=1&doc_id=Regulating%20Banking%20Agents.pdf",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "agent%20due%20diligence%20and%20liability%20of%20the%20bank"
+                    },
+                    {
+                      "key": "k",
+                      "value": "1"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "Regulating%20Banking%20Agents.pdf"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Task 2 - Update process",
+          "item": [
+            {
+              "name": "1.5 Run after changing a PDF (update and version)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"changed files get the next version, the others are skipped\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.failed).to.eql([]);",
+                      "    var before = JSON.parse(pm.collectionVariables.get(\"versionsBefore\") || \"{}\");",
+                      "    body.updated.forEach(function (f) {",
+                      "        if (before[f]) { pm.expect(body.versions[f]).to.eql(before[f] + 1); }",
+                      "    });",
+                      "    body.skipped_unchanged.forEach(function (f) {",
+                      "        if (before[f]) { pm.expect(body.versions[f]).to.eql(before[f]); }",
+                      "    });",
+                      "});",
+                      "pm.collectionVariables.set(\"versionsBefore\", JSON.stringify(pm.response.json().versions));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "description": "Manual step first: keep a copy of a PDF in resources/, change one word in it (for example with a PDF editor), then send this request. The changed file is detected by its checksum and listed under 'updated' with its version one higher; the other files are skipped. Its old chunks are replaced in one transaction, so a query never sees a mix or nothing. Put the original back and send it again to see one more version. Without a change, every file is skipped.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-static/ingest/static/run",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-static",
+                    "ingest",
+                    "static",
+                    "run"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "1.6 Chunk count after the update",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"one version and one checksum per document\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    var seen = {};",
+                      "    body.forEach(function (c) {",
+                      "        var md = JSON.parse(c.metadata);",
+                      "        var key = md.version + \"/\" + md.checksum;",
+                      "        if (seen[md.doc_id]) { pm.expect(key).to.eql(seen[md.doc_id]); } else { seen[md.doc_id] = key; }",
+                      "    });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "After an update every document still has exactly one copy of each chunk: the sampled chunks of a document all carry the same version and checksum.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-static/ingest/static/sample?n=100",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-static",
+                    "ingest",
+                    "static",
+                    "sample"
+                  ],
+                  "query": [
+                    {
+                      "key": "n",
+                      "value": "100"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Story 3 - Pre-retrieval (retrieval-pre)",
+      "item": [
+        {
+          "name": "Task 1 - Safe metadata filtering",
+          "item": [
+            {
+              "name": "3.1.0 Whitelist of filter fields",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"200 with every valid field and its operators\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.valid_fields).to.have.property(\"doc_id\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"source_type\");",
+                      "    pm.expect(body.valid_fields.page.operators).to.include(\"gte\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "The fields that can be filtered, their type, the allowed operators and the syntax.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/filters",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "filters"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.1 No filter: standard flow",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"200, filter is null, only latest versions\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.filter).to.eql(null);",
+                      "    pm.expect(body.applied_filter).to.eql(\"is_latest == true\");",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "    body.results.forEach(function (r) { pm.expect(r.is_latest).to.eql(true); });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Without filter parameters the filter is null and the search runs its standard flow: the latest version of every document.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=deposit%20guarantee%20coverage%20limit&k=5",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "deposit%20guarantee%20coverage%20limit"
+                    },
+                    {
+                      "key": "k",
+                      "value": "5"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.2 One field: source_type=static",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every result is a static document\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "    body.results.forEach(function (r) { pm.expect(r.source_type).to.eql(\"static\"); });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "A field without a suffix means equals.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=fees%20for%20cash%20withdrawals&k=5&source_type=static",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees%20for%20cash%20withdrawals"
+                    },
+                    {
+                      "key": "k",
+                      "value": "5"
+                    },
+                    {
+                      "key": "source_type",
+                      "value": "static"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.3 AND: document and page range",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every result is in the document and in the page range\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.filter.match).to.eql(\"all\");",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "    body.results.forEach(function (r) {",
+                      "        pm.expect(r.doc_id).to.eql(\"Credit Ratings and Bank Lending.pdf\");",
+                      "        pm.expect(r.page).to.be.at.least(5);",
+                      "        pm.expect(r.page).to.be.at.most(9);",
+                      "    });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Several filters are combined with AND (match=all is the default): pages 5 to 9 of one document.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=credit%20ratings%20and%20bank%20lending&k=10&doc_id=Credit%20Ratings%20and%20Bank%20Lending.pdf&page_gte=5&page_lte=9",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "credit%20ratings%20and%20bank%20lending"
+                    },
+                    {
+                      "key": "k",
+                      "value": "10"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "Credit%20Ratings%20and%20Bank%20Lending.pdf"
+                    },
+                    {
+                      "key": "page_gte",
+                      "value": "5"
+                    },
+                    {
+                      "key": "page_lte",
+                      "value": "9"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.4 IN list + AND",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every result is one of the two documents, before page 3\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "    body.results.forEach(function (r) {",
+                      "        pm.expect([\"Regulating Banking Agents.pdf\", \"deposit_guarantee_policy.pdf\"]).to.include(r.doc_id);",
+                      "        pm.expect(r.page).to.be.below(3);",
+                      "    });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "field_in=a,b means any of the values (OR on one field), combined with AND with the other filters.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=agents%20and%20deposits&k=10&doc_id_in=Regulating%20Banking%20Agents.pdf,deposit_guarantee_policy.pdf&page_lt=3",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "agents%20and%20deposits"
+                    },
+                    {
+                      "key": "k",
+                      "value": "10"
+                    },
+                    {
+                      "key": "doc_id_in",
+                      "value": "Regulating%20Banking%20Agents.pdf,deposit_guarantee_policy.pdf"
+                    },
+                    {
+                      "key": "page_lt",
+                      "value": "3"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.5 OR across fields: match=any",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every result satisfies one of the conditions, and both appear\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.filter.match).to.eql(\"any\");",
+                      "    var policy = 0, late = 0;",
+                      "    body.results.forEach(function (r) {",
+                      "        var isPolicy = r.doc_id === \"deposit_guarantee_policy.pdf\";",
+                      "        pm.expect(isPolicy || r.page >= 12).to.eql(true);",
+                      "        if (isPolicy) { policy++; } else { late++; }",
+                      "    });",
+                      "    pm.expect(policy).to.be.at.least(1);",
+                      "    pm.expect(late).to.be.at.least(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "match=any combines the filters with OR: chunks of the deposit policy OR chunks from page 12 on.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=bank%20capital,%20credit%20risk%20and%20deposit%20guarantees&k=10&match=any&doc_id=deposit_guarantee_policy.pdf&page_gte=12",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "bank%20capital,%20credit%20risk%20and%20deposit%20guarantees"
+                    },
+                    {
+                      "key": "k",
+                      "value": "10"
+                    },
+                    {
+                      "key": "match",
+                      "value": "any"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "deposit_guarantee_policy.pdf"
+                    },
+                    {
+                      "key": "page_gte",
+                      "value": "12"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.6 NOT IN + not equal",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"no result from the excluded document or from dynamic sources\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    body.results.forEach(function (r) {",
+                      "        pm.expect(r.doc_id).to.not.eql(\"standard-current-account-eur.pdf\");",
+                      "        pm.expect(r.source_type).to.eql(\"static\");",
+                      "    });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "field_nin excludes a list of values; field_ne excludes one value.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=fees&k=10&doc_id_nin=standard-current-account-eur.pdf&source_type_ne=dynamic",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees"
+                    },
+                    {
+                      "key": "k",
+                      "value": "10"
+                    },
+                    {
+                      "key": "doc_id_nin",
+                      "value": "standard-current-account-eur.pdf"
+                    },
+                    {
+                      "key": "source_type_ne",
+                      "value": "dynamic"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.7 Explicit version",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"only version 1, without the default latest-version rule\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.applied_filter).to.eql(\"source_type == 'static' AND version == 1\");",
+                      "    body.results.forEach(function (r) { pm.expect(r.version).to.eql(1); });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "With version (or is_latest) in the filter, the request chooses the version itself and the latest-version rule is not added.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=credit%20ratings&k=5&source_type=static&version=1",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "credit%20ratings"
+                    },
+                    {
+                      "key": "k",
+                      "value": "5"
+                    },
+                    {
+                      "key": "source_type",
+                      "value": "static"
+                    },
+                    {
+                      "key": "version",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.8 Unknown field (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 listing the problem and the valid fields\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.error).to.eql(\"Invalid filter\");",
+                      "    pm.expect(body.details).to.include(\"unknown filter field 'author'\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"doc_id\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"page\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "A field outside the whitelist is rejected.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=fees&author=Smith",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees"
+                    },
+                    {
+                      "key": "author",
+                      "value": "Smith"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.9 Operator not allowed for the field (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 listing the problem and the valid fields\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.error).to.eql(\"Invalid filter\");",
+                      "    pm.expect(body.details).to.include(\"operator 'gt' is not allowed on 'doc_id' (string); allowed: [eq, ne, in, nin]\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"doc_id\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"page\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "doc_id is a string: gt/gte/lt/lte are not allowed on it.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=fees&doc_id_gt=a",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees"
+                    },
+                    {
+                      "key": "doc_id_gt",
+                      "value": "a"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.10 Value of the wrong type (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 listing the problem and the valid fields\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.error).to.eql(\"Invalid filter\");",
+                      "    pm.expect(body.details).to.include(\"'page_gte' must be a whole number, got 'three'\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"doc_id\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"page\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "page is a whole number.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=fees&page_gte=three",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees"
+                    },
+                    {
+                      "key": "page_gte",
+                      "value": "three"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.11 Repeated parameter (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 listing the problem and the valid fields\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.error).to.eql(\"Invalid filter\");",
+                      "    pm.expect(body.details).to.include(\"'doc_id' is given 2 times; give it once (for several values use doc_id_in=a,b)\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"doc_id\");",
+                      "    pm.expect(body.valid_fields).to.have.property(\"page\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "A filter parameter may be given once; several values go in an _in list.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=fees&doc_id=a.pdf&doc_id=b.pdf",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "a.pdf"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "b.pdf"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.12 Injection attempt is plain text",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"200 and no result: the value was compared as text\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.count).to.eql(0);",
+                      "    pm.expect(body.filter.conditions[0].value).to.eql(\"x\\\" || $.source_type == \\\"static\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "The value is only ever compared as a string: it cannot change the query, so it simply matches no document.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=fees&doc_id=x%22%20%7C%7C%20%24.source_type%20%3D%3D%20%22static",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "x%22%20%7C%7C%20%24.source_type%20%3D%3D%20%22static"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.1.13 Missing search text (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 because q is missing\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.details).to.include(\"'q' (the search text) is required\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "q is required.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?source_type=static",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "source_type",
+                      "value": "static"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Task 2 - Query normalization",
+          "item": [
+            {
+              "name": "3.2.1 Polite prefix and question marks (English)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the normalized text is searched; the original is kept\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.query).to.eql(\"Hi, could you please tell me the deposit guarantee coverage limit??\");",
+                      "    pm.expect(body.normalized_query).to.eql(\"the deposit guarantee coverage limit\");",
+                      "    pm.expect(body.normalization_rules).to.eql([\"strip-polite-prefixes\", \"strip-trailing-question-marks-and-polite-words\"]);",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Greeting, courtesy phrase and trailing question marks are removed before the text is embedded. The original text is in the response and in the retrieval-pre log (docker logs retrieval-pre | grep 'query normalized').",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=Hi,%20could%20you%20please%20tell%20me%20the%20deposit%20guarantee%20coverage%20limit%3F%3F&k=3",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "Hi,%20could%20you%20please%20tell%20me%20the%20deposit%20guarantee%20coverage%20limit%3F%3F"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.2.2 Polite prefix and question mark (Romanian)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the normalized text is searched; the original is kept\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.query).to.eql(\"Bună ziua, aș vrea să știu care sunt comisioanele pentru retragerea de numerar?\");",
+                      "    pm.expect(body.normalized_query).to.eql(\"care sunt comisioanele pentru retragerea de numerar\");",
+                      "    pm.expect(body.normalization_rules).to.eql([\"strip-polite-prefixes\", \"strip-trailing-question-marks-and-polite-words\"]);",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Romanian courtesy phrases are recognized with or without diacritics.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=Bun%C4%83%20ziua,%20a%C8%99%20vrea%20s%C4%83%20%C8%99tiu%20care%20sunt%20comisioanele%20pentru%20retragerea%20de%20numerar%3F&k=3",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "Bun%C4%83%20ziua,%20a%C8%99%20vrea%20s%C4%83%20%C8%99tiu%20care%20sunt%20comisioanele%20pentru%20retragerea%20de%20numerar%3F"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.2.3 Trailing please",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the normalized text is searched; the original is kept\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.query).to.eql(\"What are the fees for cash withdrawals, please?\");",
+                      "    pm.expect(body.normalized_query).to.eql(\"What are the fees for cash withdrawals\");",
+                      "    pm.expect(body.normalization_rules).to.eql([\"strip-trailing-question-marks-and-polite-words\"]);",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "A courtesy word at the end goes with the question mark.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=What%20are%20the%20fees%20for%20cash%20withdrawals,%20please%3F&k=3",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "What%20are%20the%20fees%20for%20cash%20withdrawals,%20please%3F"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.2.4 Already normal text is unchanged",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the normalized text is searched; the original is kept\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.query).to.eql(\"the deposit guarantee coverage limit\");",
+                      "    pm.expect(body.normalized_query).to.eql(\"the deposit guarantee coverage limit\");",
+                      "    pm.expect(body.normalization_rules).to.eql([]);",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Normalization is idempotent: a normalized query stays as it is.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=the%20deposit%20guarantee%20coverage%20limit&k=3",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "the%20deposit%20guarantee%20coverage%20limit"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "3.2.5 Courtesy words that are part of the question are kept",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the normalized text is searched; the original is kept\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.query).to.eql(\"Can you withdraw cash abroad?\");",
+                      "    pm.expect(body.normalized_query).to.eql(\"Can you withdraw cash abroad\");",
+                      "    pm.expect(body.normalization_rules).to.eql([\"strip-trailing-question-marks-and-polite-words\"]);",
+                      "    pm.expect(body.count).to.be.at.least(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "'Can you' is kept when it is the question itself, not a courtesy phrase.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-pre/retrieval/search?q=Can%20you%20withdraw%20cash%20abroad%3F&k=3",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-pre",
+                    "retrieval",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "Can%20you%20withdraw%20cash%20abroad%3F"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test(\"JSON response\", function () {",
+          "    pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\");",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "gateway",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "versionsBefore",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

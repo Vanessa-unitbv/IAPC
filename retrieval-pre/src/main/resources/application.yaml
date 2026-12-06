@@ -1,5 +1,5 @@
-# Story 3: pre-retrieval (metadata filters, query normalization, expansion)
-# Skeleton: health check and Eureka registration only. Port 8080 in Docker (SERVER_PORT), 8083 when run locally.
+# Story 3: pre-retrieval (metadata filters, query normalization, expansion).
+# Variable names match .env.example and docker-compose.yml. Port 8080 in Docker (SERVER_PORT), 8083 when run locally.
 server:
   port: 8083
 
@@ -8,11 +8,40 @@ spring:
     import: optional:file:.env[.properties],optional:file:../.env[.properties]
   application:
     name: retrieval-pre
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:ragdb}
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      # The HNSW index picks candidates first and applies the metadata filter afterwards, so a selective filter
+      # could return fewer than k results. Iterative scans (pgvector >= 0.8) keep scanning until enough rows
+      # pass the filter; strict_order keeps the results sorted by distance.
+      connection-init-sql: SET hnsw.iterative_scan = strict_order
+  ai:
+    openai:
+      api-key: ${LLM_API_KEY}
+      # Spring AI 2 uses the official OpenAI SDK: the base URL must include /v1 (otherwise every call is a 404).
+      base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
+      embedding:
+        options:
+          # Must be the model the chunks were embedded with (ingest-static / ingest-dynamic).
+          model: ${EMBEDDING_MODEL:text-embedding-3-small}
+    vectorstore:
+      pgvector:
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+        dimensions: ${EMBEDDING_DIMENSIONS:1536}
+        # The vector_store table is created by ingest-static; this service only reads it.
+        initialize-schema: false
 
 app:
   retrieval:
+    # Default number of results of GET /retrieval/search (the k parameter overrides it, up to max-top-k).
     top-k: ${RETRIEVAL_TOP_K:20}
-    similarity-threshold: ${SIMILARITY_THRESHOLD:0.70}
+    max-top-k: 50
+    # Minimum cosine similarity (0..1) of a returned chunk. With text-embedding-3-small even the best matches
+    # score about 0.5-0.7, so a high threshold returns nothing; reranking (Story 4) does the fine selection.
+    similarity-threshold: ${SIMILARITY_THRESHOLD:0.30}
   query-expansion:
     variants: ${QUERY_EXPANSION_VARIANTS:3}
 
