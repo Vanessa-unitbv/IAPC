@@ -34,6 +34,7 @@ import java.util.stream.Stream;
 public class StaticIngestionService {
 
     private static final Logger log = LoggerFactory.getLogger(StaticIngestionService.class);
+    private static final String AUTO_LAYOUT_FINGERPRINT = "|layout=AUTO-v1";
     private static final Pattern LONG_WORD = Pattern.compile("\\p{L}{25,}");
     private static final Pattern URL_OR_EMAIL = Pattern.compile(
             "(?i)^(?:https?://\\S+|www\\.\\S+|[\\p{L}0-9._%+-]+@[\\p{L}0-9.-]+\\.[a-z]{2,}|(?:[\\p{L}0-9-]+\\.)+[a-z]{2,})$");
@@ -48,7 +49,7 @@ public class StaticIngestionService {
         this.chunkWriter = chunkWriter;
         this.jdbcTemplate = jdbcTemplate;
         this.props = props;
-        this.extractor = new PdfTextExtractor(props.isSortByPosition());
+        this.extractor = new PdfTextExtractor(props.isSortByPosition(), props.getLayoutMode());
     }
 
     /** Ingests every PDF in the resources folder. A failing file is reported and does not stop the batch. */
@@ -62,6 +63,7 @@ public class StaticIngestionService {
         List<String> updated = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         List<Map<String, String>> failed = new ArrayList<>();
+        Map<String, Integer> versions = new LinkedHashMap<>();
 
         List<Path> pdfs;
         try (Stream<Path> paths = Files.list(dir)) {
@@ -76,7 +78,9 @@ public class StaticIngestionService {
         for (Path pdf : pdfs) {
             String docId = pdf.getFileName().toString();
             try {
-                switch (ingestSinglePdf(pdf, docId)) {
+                ChunkWriter.Outcome outcome = ingestSinglePdf(pdf, docId);
+                versions.put(docId, outcome.version());
+                switch (outcome.result()) {
                     case INGESTED -> ingested.add(docId);
                     case UPDATED -> updated.add(docId);
                     case UNCHANGED -> skipped.add(docId);
@@ -94,21 +98,28 @@ public class StaticIngestionService {
         summary.put("chunk_overlap_tokens", props.getChunkOverlap());
         summary.put("pipeline_version", props.getPipelineVersion());
         summary.put("sort_by_position", props.isSortByPosition());
+        summary.put("layout_mode", props.getLayoutMode().name());
         summary.put("ingested_new", ingested);
         summary.put("updated", updated);
         summary.put("skipped_unchanged", skipped);
         summary.put("failed", failed);
+        summary.put("versions", versions);
         summary.put("timestamp", Instant.now().toString());
         return summary;
     }
 
-    ChunkWriter.Result ingestSinglePdf(Path pdf, String docId) throws IOException {
+    /**
+     * Ingests one PDF. The file is skipped when its fingerprint (checksum plus settings) matches the stored one;
+     * otherwise its chunks replace the stored ones, and {@link ChunkWriter} decides the version.
+     */
+    ChunkWriter.Outcome ingestSinglePdf(Path pdf, String docId) throws IOException {
         String checksum = sha256(pdf);
         String fingerprint = fingerprint(checksum);
 
-        if (fingerprint.equals(chunkWriter.currentFingerprint(docId))) {
-            log.info("Skipping unchanged file: {} (checksum={})", docId, checksum);
-            return ChunkWriter.Result.UNCHANGED;
+        ChunkWriter.StoredState stored = chunkWriter.currentState(docId);
+        if (stored != null && fingerprint.equals(stored.fingerprint())) {
+            log.info("Skipping unchanged file: {} (checksum={}, version={})", docId, checksum, stored.version());
+            return new ChunkWriter.Outcome(ChunkWriter.Result.UNCHANGED, stored.version());
         }
 
         // parsing and splitting run outside the transaction
@@ -128,7 +139,7 @@ public class StaticIngestionService {
             }
             Map<String, Object> md = new HashMap<>();
             md.put(ChunkMetadata.DOC_ID, docId);
-            md.put(ChunkMetadata.VERSION, 1);
+            // ChunkMetadata.VERSION is added by ChunkWriter.replace, which decides it under the document lock
             md.put(ChunkMetadata.SOURCE, docId);
             md.put(ChunkMetadata.SOURCE_TYPE, ChunkMetadata.SOURCE_TYPE_STATIC);
             md.put(ChunkMetadata.PAGE, c.pageStart());
@@ -145,16 +156,17 @@ public class StaticIngestionService {
             documents.add(new Document(c.text(), md));
         }
 
-        ChunkWriter.Result result = chunkWriter.replace(docId, fingerprint, documents);
-        log.info("{}: {} ({} chunks)", docId, result, documents.size());
-        return result;
+        ChunkWriter.Outcome outcome = chunkWriter.replace(docId, fingerprint, checksum, documents);
+        log.info("{}: {} version {} ({} chunks)", docId, outcome.result(), outcome.version(), documents.size());
+        return outcome;
     }
 
     /** File checksum combined with everything that changes the produced chunks or embeddings. */
-    private String fingerprint(String checksum) {
+    String fingerprint(String checksum) {
         String input = checksum + "|" + props.getChunkSize() + "|" + props.getChunkOverlap()
                 + "|" + props.getEmbeddingModel() + "|" + props.getPipelineVersion()
-                + "|" + props.isSortByPosition();
+                + "|" + props.isSortByPosition()
+                + (props.getLayoutMode() == PdfTextExtractor.LayoutMode.LEGACY ? "" : AUTO_LAYOUT_FINGERPRINT);
         return sha256(input.getBytes(StandardCharsets.UTF_8));
     }
 

@@ -70,6 +70,32 @@ class TextCleanerTest {
     }
 
     @Test
+    void pluralAcronymsAreNotSplitLikeHeadings() {
+        assertEquals("MFIs, NGOs and SMEs", TextCleaner.clean("MFIs, NGOs and SMEs"));
+        assertEquals("INTRODUCTION The", TextCleaner.clean("INTRODUCTIONThe"));
+    }
+
+    @Test
+    void bulletAloneOnItsLineJoinsItsText() {
+        assertEquals("● What countries are priorities?", TextCleaner.clean("●\nWhat countries are priorities?"));
+    }
+
+    @Test
+    void zeroWidthCharactersAreRemoved() {
+        assertEquals("● Proceeds", TextCleaner.clean("●​ Proceeds"));
+    }
+
+    @Test
+    void hyphenatedWordFollowsTheSpellingUsedElsewhere() {
+        // the same word written whole elsewhere decides between "non-guaranteed" and "nonbank"
+        assertEquals("non-guaranteed loans", TextCleaner.clean("non-\nguaranteed loans", "other non-guaranteed debt"));
+        assertEquals("nonbank lenders", TextCleaner.clean("non-\nbank lenders", "a nonbank provider"));
+        assertEquals("cash-out services", TextCleaner.clean("cash-\nout services", "cash-in/cash-out points"));
+        // no evidence: default rule (three letters or more before the hyphen: it was a line-break hyphen)
+        assertEquals("example", TextCleaner.clean("exam-\nple", "unrelated text"));
+    }
+
+    @Test
     void veryLongLineWithManyWideGapsIsCleanedQuickly() {
         // used to throw StackOverflowError; content from the Internet can contain such lines
         String line = "x" + "  a".repeat(20_000) + " b";

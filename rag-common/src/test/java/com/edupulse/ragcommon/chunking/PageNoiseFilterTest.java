@@ -53,7 +53,34 @@ class PageNoiseFilterTest {
         assertEquals("Fees", result.pages().get(5).text());
     }
 
+    @Test
+    void runningHeaderWithPageNumberAlternatingSidesIsRemoved() {
+        String title = "WP747 How Do Credit Ratings Affect Bank Lending";
+        List<PageText> pages = new ArrayList<>();
+        for (int p = 1; p <= 6; p++) {
+            String header = p % 2 == 0 ? p + " " + title : title + " " + p;
+            pages.add(new PageText(p, "Body text of page " + p + "\nSecond line, page " + p + "\n" + header));
+        }
+        PageNoiseFilter.Result result = PageNoiseFilter.apply(pages);
+        assertEquals(6, result.removedLines());
+        for (PageText page : result.pages()) {
+            assertFalse(page.text().contains("WP747"));
+        }
+    }
+
     // ---- failure / edge paths: content must never be removed by mistake ----
+
+    @Test
+    void repeatedTableHeaderRowIsKept() {
+        String header = "CGAP REPRESENTATIVE | STRUCTURE | INSTRUMENTS | PROCEDURES";
+        List<PageText> pages = new ArrayList<>();
+        for (int p = 1; p <= 5; p++) {
+            pages.add(new PageText(p, header + "\nDonor " + p + " | unit | grants | apply locally"));
+        }
+        PageNoiseFilter.Result result = PageNoiseFilter.apply(pages);
+        assertEquals(0, result.removedLines());
+        assertTrue(result.pages().get(3).text().startsWith(header));
+    }
 
     @Test
     void repeatedLineIsKeptWhenThereAreTooFewPages() {

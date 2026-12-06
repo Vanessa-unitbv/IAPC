@@ -1,7 +1,10 @@
 package com.edupulse.ingeststatic.config;
 
+import com.edupulse.ragcommon.chunking.PdfTextExtractor;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+
+import java.util.Objects;
 
 /**
  * Ingestion settings (prefix {@code app.ingest}). Chunk size and overlap are measured in TOKENS (cl100k_base).
@@ -27,13 +30,16 @@ public class IngestProperties {
     private String embeddingModel = "text-embedding-3-small";
 
     /** Bump when the extraction/splitting logic changes, to force re-ingestion of existing files. */
-    private int pipelineVersion = 4;
+    private int pipelineVersion = 5;
 
     /**
      * PDFBox text sorting by position. Compare true/false on the table PDF and the multi-column PDF and keep
      * the better one. It changes the extracted text, so it is part of the ingestion fingerprint.
      */
     private boolean sortByPosition = true;
+
+    /** Layout analysis is opt-in to preserve existing extraction behavior by default. */
+    private PdfTextExtractor.LayoutMode layoutMode = PdfTextExtractor.LayoutMode.LEGACY;
 
     public String getResourcesDir() { return resourcesDir; }
     public void setResourcesDir(String resourcesDir) { this.resourcesDir = resourcesDir; }
@@ -47,4 +53,8 @@ public class IngestProperties {
     public void setPipelineVersion(int pipelineVersion) { this.pipelineVersion = pipelineVersion; }
     public boolean isSortByPosition() { return sortByPosition; }
     public void setSortByPosition(boolean sortByPosition) { this.sortByPosition = sortByPosition; }
+    public PdfTextExtractor.LayoutMode getLayoutMode() { return layoutMode; }
+    public void setLayoutMode(PdfTextExtractor.LayoutMode layoutMode) {
+        this.layoutMode = Objects.requireNonNull(layoutMode, "layoutMode");
+    }
 }
