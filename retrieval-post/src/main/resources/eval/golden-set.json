@@ -1,0 +1,215 @@
+[
+  {
+    "id": "dgs-coverage-limit",
+    "question": "What is the maximum amount guaranteed per depositor at one bank?",
+    "relevant": [
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["EUR 100,000"] },
+      { "doc_id": "https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf", "contains": ["100.000 EUR"] }
+    ]
+  },
+  {
+    "id": "dgs-temporary-high-balances",
+    "question": "How much extra protection do deposits from selling a home get, and for how long?",
+    "relevant": [
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["500,000"] }
+    ]
+  },
+  {
+    "id": "dgs-payout-deadline",
+    "question": "Within how many working days must depositors receive their compensation?",
+    "relevant": [
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["7 working days"] },
+      { "doc_id": "https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf", "contains": ["7 zile lucrătoare"] }
+    ]
+  },
+  {
+    "id": "dgs-unauthorised-payments",
+    "question": "What is the most a customer pays for card fraud that happened before they told the bank?",
+    "relevant": [
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["EUR 50"] }
+    ]
+  },
+  {
+    "id": "dgs-electronic-money",
+    "question": "Is electronic money protected by the deposit guarantee scheme?",
+    "relevant": [
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["Electronic money"] }
+    ]
+  },
+  {
+    "id": "dgs-crypto-securities",
+    "question": "Are cryptocurrencies and investment securities covered, and by which fund?",
+    "relevant": [
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["Investor Compensation Fund"] }
+    ]
+  },
+  {
+    "id": "dgs-claim-documents",
+    "question": "By when must I send documents to claim the higher coverage after a life event?",
+    "relevant": [
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["30 calendar days"] }
+    ]
+  },
+  {
+    "id": "garanti-account-administration",
+    "question": "What is the monthly fee for administering the standard EUR current account at Garanti Bank?",
+    "relevant": [
+      { "doc_id": "standard-current-account-eur.pdf", "contains": ["7.5 LEI"] }
+    ]
+  },
+  {
+    "id": "garanti-token-replacement",
+    "question": "How much does it cost to replace the internet banking token?",
+    "relevant": [
+      { "doc_id": "standard-current-account-eur.pdf", "contains": ["Token replacement"] }
+    ]
+  },
+  {
+    "id": "garanti-coin-deposits",
+    "question": "What commission applies when I deposit euro coins into the account?",
+    "relevant": [
+      { "doc_id": "standard-current-account-eur.pdf", "contains": ["coins"] }
+    ]
+  },
+  {
+    "id": "garanti-urgent-transfers",
+    "question": "Is there an extra fee for urgent payments?",
+    "relevant": [
+      { "doc_id": "standard-current-account-eur.pdf", "contains": ["Urgent transactions"] }
+    ]
+  },
+  {
+    "id": "agents-tameerbank",
+    "question": "How many active agents does Tameerbank have?",
+    "relevant": [
+      { "doc_id": "Regulating Banking Agents.pdf", "contains": ["8,000"] }
+    ]
+  },
+  {
+    "id": "agents-india-eligibility",
+    "question": "Which kinds of businesses and people can be banking agents in India?",
+    "relevant": [
+      { "doc_id": "Regulating Banking Agents.pdf", "contains": ["kirana"] }
+    ]
+  },
+  {
+    "id": "agents-four-questions",
+    "question": "Which four questions about bank agents does the CGAP focus note examine?",
+    "relevant": [
+      { "doc_id": "Regulating Banking Agents.pdf", "contains": ["Who can be an agent"] }
+    ]
+  },
+  {
+    "id": "agents-liability",
+    "question": "Who is responsible when a banking agent makes a mistake with a customer?",
+    "relevant": [
+      { "doc_id": "Regulating Banking Agents.pdf", "contains": ["liable", "liability"] }
+    ]
+  },
+  {
+    "id": "ratings-spreads",
+    "question": "By how much do loan spreads rise after banks downgrade their internal ratings?",
+    "relevant": [
+      { "doc_id": "Credit Ratings and Bank Lending.pdf", "contains": ["40 bps"] }
+    ]
+  },
+  {
+    "id": "ratings-data-source",
+    "question": "Which Federal Reserve reports provide the loan-level data used in the ratings study?",
+    "relevant": [
+      { "doc_id": "Credit Ratings and Bank Lending.pdf", "contains": ["Y-14Q"] }
+    ]
+  },
+  {
+    "id": "ratings-sample-size",
+    "question": "How many corporate loans are in the supervisory data set?",
+    "relevant": [
+      { "doc_id": "Credit Ratings and Bank Lending.pdf", "contains": ["1.6 million"] }
+    ]
+  },
+  {
+    "id": "ratings-capital-constrained",
+    "question": "For which banks are the effects of rating changes on loan terms strongest?",
+    "relevant": [
+      { "doc_id": "Credit Ratings and Bank Lending.pdf", "contains": ["capital constrained", "capital-constrained"] }
+    ]
+  },
+  {
+    "id": "cgap-africa-donors",
+    "question": "Which donors focus their microfinance funding on Africa?",
+    "relevant": [
+      { "doc_id": "How CGAP Member Donors Fund Microfinance Institutions.pdf", "contains": ["Scandinavian"] }
+    ]
+  },
+  {
+    "id": "cgap-publication-date",
+    "question": "When was the CGAP focus note on how member donors fund microfinance institutions published?",
+    "relevant": [
+      { "doc_id": "How CGAP Member Donors Fund Microfinance Institutions.pdf", "contains": ["November 1997"] }
+    ]
+  },
+  {
+    "id": "wiki-first-us-scheme",
+    "question": "When and where was the first deposit insurance system in the United States created?",
+    "relevant": [
+      { "doc_id": "https://en.wikipedia.org/wiki/Deposit_insurance", "contains": ["1829"] }
+    ]
+  },
+  {
+    "id": "wiki-iadi-count",
+    "question": "How many countries had explicit deposit insurance according to the IADI in 2014?",
+    "relevant": [
+      { "doc_id": "https://en.wikipedia.org/wiki/Deposit_insurance", "contains": ["113 countries"] }
+    ]
+  },
+  {
+    "id": "wiki-singapore",
+    "question": "Up to what amount are deposits insured in Singapore?",
+    "relevant": [
+      { "doc_id": "https://en.wikipedia.org/wiki/Deposit_insurance", "contains": ["Singapore Deposit Insurance"] }
+    ]
+  },
+  {
+    "id": "wiki-moral-hazard",
+    "question": "Why do critics say deposit insurance encourages banks to take excessive risks?",
+    "relevant": [
+      { "doc_id": "https://en.wikipedia.org/wiki/Deposit_insurance", "contains": ["moral hazard"] }
+    ]
+  },
+  {
+    "id": "brd-plafon",
+    "question": "Care este plafonul de garantare a depozitelor la BRD?",
+    "relevant": [
+      { "doc_id": "https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf", "contains": ["100.000 EUR"] },
+      { "doc_id": "deposit_guarantee_policy.pdf", "contains": ["EUR 100,000"] }
+    ]
+  },
+  {
+    "id": "brd-cont-comun",
+    "question": "Cum se aplică plafonul de garantare pentru un cont comun cu altă persoană?",
+    "relevant": [
+      { "doc_id": "https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf", "contains": ["cont comun", "Contul comun"] }
+    ]
+  },
+  {
+    "id": "brd-fgdb-contact",
+    "question": "Care este adresa Fondului de Garantare a Depozitelor Bancare?",
+    "relevant": [
+      { "doc_id": "https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf", "contains": ["Negru Vodă"] }
+    ]
+  },
+  {
+    "id": "pgvector-hnsw-cosine",
+    "question": "How do I create an HNSW index for cosine distance in pgvector?",
+    "relevant": [
+      { "doc_id": "https://github.com/pgvector/pgvector/blob/master/README.md", "contains": ["hnsw (embedding vector_cosine_ops)"] }
+    ]
+  },
+  {
+    "id": "pgvector-ivfflat-probes",
+    "question": "How do I change the number of probes for IVFFlat queries?",
+    "relevant": [
+      { "doc_id": "https://github.com/pgvector/pgvector/blob/master/README.md", "contains": ["ivfflat.probes"] }
+    ]
+  }
+]
