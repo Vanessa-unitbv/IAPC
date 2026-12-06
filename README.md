@@ -17,7 +17,7 @@ Epic 1 (RAG) is due on **December 7**.
 | `retrieval-pre` | Story 3: metadata filters, query normalization | 8083 | T1, T2 (Vanessa) |
 | `retrieval-post` | Story 4: reranking, neighbor stitching | 8084 | T1, T2 (Valentina) |
 
-`retrieval-pre` and `retrieval-post` are skeletons for now (health check and Eureka registration only).
+`retrieval-post` is a skeleton for now (health check and Eureka registration only).
 
 In Docker every service listens on 8080 inside its container and is reached through the gateway:
 `http://localhost:8080/<module>/...`, for example `POST http://localhost:8080/ingest-static/ingest/static/run`.
@@ -177,6 +177,100 @@ Queries see only latest versions unless they ask for one: the rule is `VersionSe
 (`latest()` by default, `version(docId, n)` on request), so retrieval in Story 3 applies the same default.
 
 `ingest-dynamic` writes to the `vector_store` table created by `ingest-static`, so start `ingest-static` first.
+
+## Story 3 endpoints (`retrieval-pre`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/retrieval/search?q=...&k=10&<filters>` | Similarity search restricted by metadata filters |
+| GET | `/retrieval/filters` | The filterable fields, their types and operators, and the syntax |
+
+Through the gateway: `http://localhost:8080/retrieval-pre/retrieval/search?q=...`.
+
+### Safe metadata filtering (Task 1)
+
+Every query parameter other than `q` (search text), `k` (results, 1-50, default `RETRIEVAL_TOP_K`) and `match`
+is a filter:
+
+| Syntax | Meaning | Example |
+|---|---|---|
+| `field=value` | equals | `source_type=static` |
+| `field_<op>=value`, op in `eq ne gt gte lt lte` | comparison | `page_gte=3&page_lte=9` |
+| `field_in=a,b` / `field_nin=a,b` | any / none of the values | `doc_id_in=a.pdf,b.pdf` |
+| `match=all` (default) / `match=any` | combine the filters with AND / OR | `match=any&doc_id=a.pdf&page_gte=12` |
+
+Filterable fields (the whitelist, `FilterField`): `doc_id`, `source`, `source_type` (`static`/`dynamic`),
+`source_url`, `title`, `embedding_model` (text: `eq ne in nin`); `page`, `page_end`, `chunk_index`, `version`
+(whole numbers: all operators); `is_latest` (`true`/`false`: `eq ne`).
+
+How it stays safe:
+
+- the parameters are parsed into a validated `MetadataFilter` object (whitelisted field, operator allowed for the
+  field's type, value converted to that type), and the vector-store filter is built from that object with Spring
+  AI's `FilterExpressionBuilder`. A request string is never passed on as a filter; a hostile value such as
+  `x" || $.source_type == "static` stays a plain text value that matches nothing;
+- anything else (unknown field or operator, wrong type, empty, repeated or overlong value) is answered with
+  **400**, listing every problem plus the valid fields and operators;
+- no filter means the standard flow: only the latest version of each document (`is_latest == true`). A filter that
+  names `version` or `is_latest` chooses the version itself.
+
+The response echoes the parsed `filter` and the `applied_filter`, e.g.
+`(source_type == 'static' AND page >= 3) AND is_latest == true`. `SIMILARITY_THRESHOLD` (default 0.30) drops weak
+matches; with `text-embedding-3-small` even good matches score about 0.5-0.7.
+
+### Query normalization (Task 2)
+
+Before it is embedded, the text in `q` goes through `QueryNormalizer`. Courtesy words add nothing to a semantic
+search, so they are removed. The rules run in this order, each one compiled once (`QueryRules`):
+
+1. `unicode-nfkc`: full-width and compatibility characters become plain ones (`？` → `?`, non-breaking space → space);
+2. `romanian-comma-below`: `ş ţ` (cedilla) → `ș ț`, the spelling used in the documents;
+3. `remove-invisible-characters`: zero-width and other format characters are dropped;
+4. `control-characters-to-spaces`: newlines, tabs and other control characters become spaces;
+5. `collapse-whitespace`: runs of whitespace become one space, and the ends are trimmed;
+6. `strip-polite-prefixes`: greetings and courtesy phrases at the start, in English and Romanian, with or without
+   diacritics: *Hi, could you please tell me…*, *Bună ziua, aș vrea să știu…*, *Vă rog să-mi spuneți…*;
+7. `strip-trailing-question-marks-and-polite-words`: `? ! , ; :` and courtesy words at the end: *…, please?*,
+   *…? Thanks!*, *…, vă rog?*;
+8. `collapse-whitespace` again.
+
+Example: `Hi, could you please tell me the deposit guarantee limit??` is searched as
+`the deposit guarantee limit`. Text that is not a courtesy phrase is kept: *Can you withdraw cash abroad?* keeps
+*Can you*, and *Hello Kitty card fees* keeps *Hello*, because a greeting is removed only when punctuation or a
+courtesy phrase follows it. If nothing would be left (*Please?*), only rules 1-5 apply.
+
+- **Idempotent:** `normalize(normalize(q)) == normalize(q)`. Every rule and the whole chain are tested on 5,000
+  random inputs.
+- **ReDoS-safe:** no pattern has nested quantifiers. Prefixes are matched only at a known position, and suffixes
+  only in a short window at the end, so the work is linear in the length of the query. `QueryNormalizerRedosTest`
+  feeds 18 adversarial inputs of 100,000+ characters, and each must finish within 500 ms. A naive
+  `[\s?!]+$` takes about 6 s on 80,000 characters.
+- **Original preserved:** every search logs
+  `query normalized: original="..." normalized="..." rules=[...]`. The original is escaped (`\n`, `\"`, `\u0000`),
+  so a query cannot forge log lines. The response also returns `query` (the original), `normalized_query` and
+  `normalization_rules`.
+
+## Demo: Postman collection for Stories 1 and 3
+
+[`postman/IAPC-story1-story3.postman_collection.json`](postman/IAPC-story1-story3.postman_collection.json)
+demonstrates every requirement of Story 1 and Story 3. It has 28 requests, all through the gateway
+(`{{gateway}}`, default `http://localhost:8080`), and each one has tests.
+
+| Folder | What it shows |
+|---|---|
+| Story 1 / Task 1 | end-to-end ingestion with the settings in use; a second run that writes nothing (no duplicates); 20 random chunks with quality flags and the full metadata schema; a fee table stored row by row, a multi-page table with its header, a multi-column PDF read in order |
+| Story 1 / Task 2 | a run after a PDF has changed: the file is `updated` with its version one higher and the others are skipped; one version and one checksum per document afterwards |
+| Story 3 / Task 1 | filters: none (standard flow), one field, AND, IN, OR (`match=any`), NOT IN, explicit version; 400 for an unknown field, a disallowed operator, a wrong type and a repeated parameter; an injection attempt |
+| Story 3 / Task 2 | normalization in English and Romanian, a trailing *please*, text that is already normal, and *Can you…* kept when it is the question itself |
+
+To run it:
+
+1. Start everything with `docker compose up -d`, with `LLM_API_KEY` set in `.env` and the demo PDFs in `resources/`.
+2. Import the file in Postman. Run the folders in order, because Story 1 ingests what Story 3 searches.
+3. Use the Collection Runner, or `npx newman run postman/IAPC-story1-story3.postman_collection.json`.
+
+To show an update (request 1.5): keep a copy of a PDF from `resources/`, change one word in it, then send 1.5.
+Put the original back and send 1.5 again. Without a change, 1.5 only checks that nothing was re-ingested.
 
 ## How we work
 
