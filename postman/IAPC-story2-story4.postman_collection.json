@@ -1,0 +1,1121 @@
+{
+  "info": {
+    "name": "IAPC - Story 2 and Story 4 demo",
+    "description": "Demonstrates Story 2 (Internet ingestion and versioning, ingest-dynamic) and Story 4 (cross-encoder reranking and neighbor stitching, retrieval-post). Every request goes through the API gateway ({{gateway}}, default http://localhost:8080) and has tests.\n\nPrerequisites: `docker compose up -d` with LLM_API_KEY set and SIMILARITY_THRESHOLD=0.30 in .env, the reranker container \"Ready\" (`docker compose logs reranker`), and the static PDFs ingested (Story 1, request 1.1 of the Story 1 and 3 collection).\n\nRun the folders in order: Story 2 ingests the Internet sources that Story 4 also searches. 4.1.6 needs a manual step (stop the reranker). Run everything with the Collection Runner or `npx newman run postman/IAPC-story2-story4.postman_collection.json`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Story 2 - Internet ingestion (ingest-dynamic)",
+      "item": [
+        {
+          "name": "Task 1 - Internet ingestion",
+          "item": [
+            {
+              "name": "2.1.0 Service status",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"service is READY with an allowlist and configured sources\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.status).to.eql(\"READY\");",
+                      "    pm.expect(body.allowed_domains).to.include(\"en.wikipedia.org\");",
+                      "    pm.expect(body.configured_sources).to.be.at.least(3);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Domains that may be fetched (INGEST_ALLOWED_DOMAINS) and the number of sources configured in ingest-dynamic/application.yaml: a web page, a remote PDF and a repository's README.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/status",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.1.1 Ingest the configured sources",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"a web page, a remote PDF and repository docs are processed without failures\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.failed).to.eql([]);",
+                      "    const processed = [].concat(body.ingested, body.newVersions, body.reindexed, body.unchanged);",
+                      "    pm.expect(processed).to.include(\"https://en.wikipedia.org/wiki/Deposit_insurance\");",
+                      "    pm.expect(processed).to.include(\"https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf\");",
+                      "    pm.expect(processed).to.include(\"https://github.com/pgvector/pgvector/blob/master/README.md\");",
+                      "    pm.expect(body.embeddingModel).to.be.a(\"string\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "description": "Fetches every configured source (HTTPS only, allowlisted domains, private addresses blocked), removes boilerplate, splits and embeds. The response lists each source under ingested (first time), newVersions (content changed), reindexed (settings changed), unchanged or failed.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/run",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "run"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.1.2 Run again: unchanged sources are skipped",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the remote PDF and the README are not processed again\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.failed).to.eql([]);",
+                      "    pm.expect(body.unchanged).to.include(\"https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf\");",
+                      "    pm.expect(body.unchanged).to.include(\"https://github.com/pgvector/pgvector/blob/master/README.md\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "description": "Same content and settings: nothing is embedded again. The Wikipedia page can show up under newVersions when Wikipedia regenerates its HTML; a second run then lists it as unchanged.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/run",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "run"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.1.3 A failed source does not stop the batch",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the two bad sources fail with their reason, the good one is processed\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.failed.length).to.eql(2);",
+                      "    const errors = body.failed.map(function (f) { return f.error; }).join(\" | \");",
+                      "    pm.expect(errors).to.include(\"allowlist\");",
+                      "    pm.expect(errors).to.include(\"HTTPS\");",
+                      "    const processed = [].concat(body.ingested, body.newVersions, body.reindexed, body.unchanged);",
+                      "    pm.expect(processed).to.include(\"https://en.wikipedia.org/wiki/Deposit_insurance\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "description": "example.com is not on the allowlist and plain http is refused; both are reported under failed with the reason (and logged), while the valid source in the same batch is still processed.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/run",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "run"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"url\": \"https://example.com\"\n  },\n  {\n    \"url\": \"http://en.wikipedia.org/wiki/Deposit_insurance\"\n  },\n  {\n    \"url\": \"https://en.wikipedia.org/wiki/Deposit_insurance\"\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.1.4 Web page: boilerplate removed, metadata stored",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"article text without navigation, cookie banners or scripts\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const results = pm.response.json();",
+                      "    pm.expect(results.length).to.be.at.least(1);",
+                      "    results.forEach(function (r) {",
+                      "        pm.expect(r.doc_id).to.eql(\"https://en.wikipedia.org/wiki/Deposit_insurance\");",
+                      "        pm.expect(r.valid_from).to.be.a(\"string\");",
+                      "        [\"Jump to content\", \"Main menu\", \"cookie\", \"<script\", \"<div\"].forEach(function (noise) {",
+                      "            pm.expect(r.text).to.not.include(noise);",
+                      "        });",
+                      "    });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Searches only the Wikipedia page. The text has no menus, footers, cookie banners or HTML; every chunk carries the source URL as doc_id and the fetch time as valid_from.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/search?q=what%20is%20deposit%20insurance&k=3&doc_id=https://en.wikipedia.org/wiki/Deposit_insurance",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "what%20is%20deposit%20insurance"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "https://en.wikipedia.org/wiki/Deposit_insurance"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.1.5 Remote PDF (BRD, Romanian)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the PDF fetched from brd.ro answers the question\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const results = pm.response.json();",
+                      "    pm.expect(results.length).to.be.at.least(1);",
+                      "    pm.expect(results[0].text).to.include(\"100.000 EUR\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "A PDF downloaded from the bank's website, extracted with the same extractor as Story 1.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/search?q=care%20este%20plafonul%20de%20garantare%20a%20depozitelor&k=2&doc_id=https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "care%20este%20plafonul%20de%20garantare%20a%20depozitelor"
+                    },
+                    {
+                      "key": "k",
+                      "value": "2"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "https://www.brd.ro/_files/pdf/Formular_pentru_informatii_oferite_deponentilor.pdf"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.1.6 Repository docs (pgvector README)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Markdown is clean text: commands kept, badges and link targets removed\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const results = pm.response.json();",
+                      "    pm.expect(results.length).to.be.at.least(1);",
+                      "    const all = results.map(function (r) { return r.text; }).join(\"\\n\");",
+                      "    pm.expect(all).to.include(\"vector_cosine_ops\");",
+                      "    pm.expect(all).to.not.include(\"](\");",
+                      "    pm.expect(all).to.not.include(\"<img\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "A third-party repository's README (pgvector), fetched from raw.githubusercontent.com.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/search?q=how%20to%20create%20an%20HNSW%20index%20with%20cosine%20distance&k=3&doc_id=https://github.com/pgvector/pgvector/blob/master/README.md",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "how%20to%20create%20an%20HNSW%20index%20with%20cosine%20distance"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "https://github.com/pgvector/pgvector/blob/master/README.md"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Task 2 - Versioning",
+          "item": [
+            {
+              "name": "2.2.1 Default search: latest version only",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every result is the latest version\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const results = pm.response.json();",
+                      "    pm.expect(results.length).to.be.at.least(1);",
+                      "    const latest = results[0].version;",
+                      "    results.forEach(function (r) {",
+                      "        pm.expect(r.is_latest).to.eql(true);",
+                      "        pm.expect(r.version).to.eql(latest);",
+                      "        pm.expect(r.valid_to).to.eql(null);",
+                      "    });",
+                      "    pm.collectionVariables.set(\"wikiLatestVersion\", latest);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Without a version, queries see only is_latest=true (VersionSelector in rag-common). Saves the current version of the page for the next request.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/search?q=deposit%20insurance%20coverage&k=10&doc_id=https://en.wikipedia.org/wiki/Deposit_insurance",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "deposit%20insurance%20coverage"
+                    },
+                    {
+                      "key": "k",
+                      "value": "10"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "https://en.wikipedia.org/wiki/Deposit_insurance"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.2.2 An older version on request",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const latest = Number(pm.collectionVariables.get(\"wikiLatestVersion\") || 1);",
+                      "if (latest > 1) {",
+                      "    pm.test(\"version 1 is kept, marked old, with the time it was replaced\", function () {",
+                      "        pm.response.to.have.status(200);",
+                      "        const results = pm.response.json();",
+                      "        pm.expect(results.length).to.be.at.least(1);",
+                      "        results.forEach(function (r) {",
+                      "            pm.expect(r.version).to.eql(1);",
+                      "            pm.expect(r.is_latest).to.eql(false);",
+                      "            pm.expect(r.valid_to).to.be.a(\"string\");",
+                      "        });",
+                      "    });",
+                      "} else {",
+                      "    pm.test(\"only one version so far: run 2.1.1 again after the page changes\", function () {",
+                      "        pm.response.to.have.status(200);",
+                      "    });",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Older versions stay in the store with is_latest=false and valid_to (when a newer version replaced them), so they can still be queried explicitly.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/search?q=deposit%20insurance%20coverage&k=5&doc_id=https://en.wikipedia.org/wiki/Deposit_insurance&version=1",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "deposit%20insurance%20coverage"
+                    },
+                    {
+                      "key": "k",
+                      "value": "5"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "https://en.wikipedia.org/wiki/Deposit_insurance"
+                    },
+                    {
+                      "key": "version",
+                      "value": "1"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "2.2.3 Invalid k is rejected (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 for k outside 1-50\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Failure path: the search validates its parameters.",
+                "url": {
+                  "raw": "{{gateway}}/ingest-dynamic/ingest/dynamic/search?q=deposit%20insurance&k=0",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "ingest-dynamic",
+                    "ingest",
+                    "dynamic",
+                    "search"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "deposit%20insurance"
+                    },
+                    {
+                      "key": "k",
+                      "value": "0"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Story 4 - Post-retrieval (retrieval-post)",
+      "item": [
+        {
+          "name": "4.0 Status: reranker model pinned",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"the reranker serves the pinned model\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.reranker.enabled).to.eql(true);",
+                  "    pm.expect(body.reranker.reachable).to.eql(true);",
+                  "    pm.expect(body.reranker.pinned).to.eql(true);",
+                  "    pm.expect(body.stitch.token_budget).to.be.a(\"number\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Settings of the pipeline and what the reranker container actually serves: served_model must match the configured model and revision (pinned: true). Wait for \"Ready\" in `docker compose logs reranker` after the first start.",
+            "url": {
+              "raw": "{{gateway}}/retrieval-post/retrieval/status",
+              "host": [
+                "{{gateway}}"
+              ],
+              "path": [
+                "retrieval-post",
+                "retrieval",
+                "status"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Task 1 - Reranker",
+          "item": [
+            {
+              "name": "4.1.1 Top 20 reranked to the top 5",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"the cross-encoder reranked the candidates\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.reranker.applied).to.eql(true);",
+                      "    pm.expect(body.candidates).to.be.at.most(20);",
+                      "    pm.expect(body.results.length).to.be.at.most(5);",
+                      "    pm.expect(body.reranker.latency_ms).to.be.a(\"number\");",
+                      "});",
+                      "pm.test(\"the answer (40 bps) is first, moved up from its vector-search rank\", function () {",
+                      "    const first = pm.response.json().results[0];",
+                      "    pm.expect(first.text).to.include(\"40 bps\");",
+                      "    pm.expect(first.original_rank).to.be.above(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "retrieval-pre returns the 20 nearest chunks (Story 3 normalization), the cross-encoder scores each (question, chunk) pair and the best 5 are kept. Each result shows rank, original_rank (vector search), rerank_score and vector_score.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.1.2 Same question without the reranker",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"vector-search order is kept\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.reranker.applied).to.eql(false);",
+                      "    pm.expect(body.reranker.fallback_reason).to.include(\"switched off\");",
+                      "    body.results.forEach(function (r) { pm.expect(r.original_rank).to.eql(r.rank); });",
+                      "});",
+                      "pm.test(\"without reranking the answer is not first\", function () {",
+                      "    const results = pm.response.json().results;",
+                      "    const index = results.findIndex(function (r) { return r.text.indexOf(\"40 bps\") >= 0; });",
+                      "    pm.expect(index).to.not.eql(0);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Compare with 4.1.1: in vector order the chunk with the answer is outside the top 5 (rank 10 in the golden-set run).",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings&rerank=false",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings"
+                    },
+                    {
+                      "key": "rerank",
+                      "value": "false"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.1.3 Story 3 filters are passed on",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"only static documents, reranked\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.results.length).to.be.at.least(1);",
+                      "    body.results.forEach(function (r) { pm.expect(r.source_type).to.eql(\"static\"); });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Every parameter other than q, k, n, rerank and budget is a Story 3 filter and goes to retrieval-pre unchanged.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=fees%20for%20cash%20withdrawals&k=3&source_type=static",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees%20for%20cash%20withdrawals"
+                    },
+                    {
+                      "key": "k",
+                      "value": "3"
+                    },
+                    {
+                      "key": "source_type",
+                      "value": "static"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.1.4 Invalid parameters are rejected (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 with what was wrong\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.error).to.eql(\"Invalid request\");",
+                      "    pm.expect(body.details[0]).to.include(\"'k'\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Failure path: k must be 1-20, n between k and 50, rerank true or false.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=fees&k=0",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "fees"
+                    },
+                    {
+                      "key": "k",
+                      "value": "0"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.1.5 Golden set: with vs without reranking",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"30 questions, all with candidates, no reranker failures\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.questions).to.eql(30);",
+                      "    pm.expect(body.no_candidates, \"questions without candidates: check SIMILARITY_THRESHOLD=0.30 in .env\").to.eql(0);",
+                      "    pm.expect(body.fallbacks).to.eql(0);",
+                      "});",
+                      "pm.test(\"reranking improves MRR@5 and does not lower recall@5\", function () {",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.with_rerank.mrr_at_k).to.be.above(body.without_rerank.mrr_at_k);",
+                      "    pm.expect(body.with_rerank.recall_at_k).to.be.at.least(body.without_rerank.recall_at_k);",
+                      "    console.log(\"recall@5\", body.without_rerank.recall_at_k, \"->\", body.with_rerank.recall_at_k,",
+                      "        \"| MRR@5\", body.without_rerank.mrr_at_k, \"->\", body.with_rerank.mrr_at_k,",
+                      "        \"| rerank latency avg\", body.rerank_latency_ms.avg, \"ms\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "description": "Runs the 30-question golden set (retrieval-post/src/main/resources/eval/golden-set.json) and scores the same top-20 candidates in vector order and after reranking (recall@5, MRR@5), with the reranker's latency. Takes 1-3 minutes on CPU.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/eval/rerank",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "eval",
+                    "rerank"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.1.6 Reranker down: original order kept (manual)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"results are returned whether or not the reranker is up\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    pm.expect(pm.response.json().results.length).to.be.at.least(1);",
+                      "});",
+                      "pm.test(\"when it is down: applied=false, the reason, and the vector order\", function () {",
+                      "    const body = pm.response.json();",
+                      "    if (body.reranker.applied === false) {",
+                      "        pm.expect(body.reranker.fallback_reason).to.be.a(\"string\");",
+                      "        body.results.forEach(function (r) { pm.expect(r.original_rank).to.eql(r.rank); });",
+                      "    }",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Manual step: run `docker compose stop reranker`, send this request, then `docker compose start reranker`. With the reranker down the request still succeeds: reranker.applied is false, fallback_reason says why and the results keep the vector order.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=deposit%20guarantee%20coverage%20limit",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "deposit%20guarantee%20coverage%20limit"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Task 2 - Neighbor stitching",
+          "item": [
+            {
+              "name": "4.2.1 Neighbors are stitched around a hit",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"one block: the hit plus its neighbors from the same document version\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    const hit = body.results[0];",
+                      "    const block = body.context.blocks[0];",
+                      "    pm.expect(block.hit_ranks).to.eql([1]);",
+                      "    pm.expect(block.doc_id).to.eql(hit.doc_id);",
+                      "    pm.expect(block.version).to.eql(hit.version);",
+                      "    pm.expect(block.chunk_from).to.be.at.most(hit.chunk_index);",
+                      "    pm.expect(block.chunk_to).to.be.at.least(hit.chunk_index);",
+                      "    pm.expect(block.chunk_to - block.chunk_from).to.be.at.least(1);",
+                      "    pm.expect(block.text).to.include(hit.text);",
+                      "});",
+                      "pm.test(\"the overlap between neighbors appears once\", function () {",
+                      "    const body = pm.response.json();",
+                      "    const head = body.results[0].text.substring(0, 80);",
+                      "    const block = body.context.blocks[0].text;",
+                      "    pm.expect(block.split(head).length - 1).to.eql(1);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "The kept chunk is extended with chunk_index - 1 and + 1 of the same doc_id and version. The splitter repeats the end of each chunk at the start of the next; in the block that text appears once.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=Up%20to%20what%20amount%20are%20deposits%20insured%20in%20Singapore&k=1&budget=4000",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "Up%20to%20what%20amount%20are%20deposits%20insured%20in%20Singapore"
+                    },
+                    {
+                      "key": "k",
+                      "value": "1"
+                    },
+                    {
+                      "key": "budget",
+                      "value": "4000"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.2.2 Single-chunk document is returned as it is",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"no neighbors to add: chunk 0 alone\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    const block = body.context.blocks[0];",
+                      "    pm.expect(block.chunk_from).to.eql(0);",
+                      "    pm.expect(block.chunk_to).to.eql(0);",
+                      "    pm.expect(block.text).to.eql(body.results[0].text);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "deposit_guarantee_policy.pdf has one chunk: there is no previous or next neighbor.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=maximum%20amount%20guaranteed%20per%20depositor&k=1&budget=4000&doc_id=deposit_guarantee_policy.pdf",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "maximum%20amount%20guaranteed%20per%20depositor"
+                    },
+                    {
+                      "key": "k",
+                      "value": "1"
+                    },
+                    {
+                      "key": "budget",
+                      "value": "4000"
+                    },
+                    {
+                      "key": "doc_id",
+                      "value": "deposit_guarantee_policy.pdf"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.2.3 The token budget is never exceeded",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"tokens used <= budget, and hits that do not fit are reported\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const context = pm.response.json().context;",
+                      "    pm.expect(context.token_budget).to.eql(1000);",
+                      "    pm.expect(context.tokens_used).to.be.at.most(1000);",
+                      "    const sum = context.blocks.reduce(function (s, b) { return s + b.tokens; }, 0);",
+                      "    pm.expect(sum).to.eql(context.tokens_used);",
+                      "    pm.expect(context.skipped_hits).to.be.an(\"array\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Hits are placed first (best first), neighbors only while they fit; a hit that does not fit is listed in skipped_hits.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=deposit%20guarantee%20coverage%20limit&k=5&budget=1000",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "deposit%20guarantee%20coverage%20limit"
+                    },
+                    {
+                      "key": "k",
+                      "value": "5"
+                    },
+                    {
+                      "key": "budget",
+                      "value": "1000"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "4.2.4 Stitching never crosses documents",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"every block holds hits of one document version only\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.context.blocks.length).to.be.at.least(1);",
+                      "    body.context.blocks.forEach(function (b) {",
+                      "        b.hit_ranks.forEach(function (rank) {",
+                      "            const hit = body.results[rank - 1];",
+                      "            pm.expect(hit.doc_id).to.eql(b.doc_id);",
+                      "            pm.expect(hit.version).to.eql(b.version);",
+                      "        });",
+                      "    });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "description": "Neighbors are read with the same doc_id and version as the hit, so a block never mixes documents or versions.",
+                "url": {
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=deposit%20guarantee&k=5&budget=8000",
+                  "host": [
+                    "{{gateway}}"
+                  ],
+                  "path": [
+                    "retrieval-post",
+                    "retrieval",
+                    "context"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "deposit%20guarantee"
+                    },
+                    {
+                      "key": "k",
+                      "value": "5"
+                    },
+                    {
+                      "key": "budget",
+                      "value": "8000"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test(\"JSON response\", function () {",
+          "    pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\");",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "gateway",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "wikiLatestVersion",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

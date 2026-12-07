@@ -379,6 +379,21 @@ To run it:
 To show an update (request 1.5): keep a copy of a PDF from `resources/`, change one word in it, then send 1.5.
 Put the original back and send 1.5 again. Without a change, 1.5 only checks that nothing was re-ingested.
 
+## Demo: Postman collection for Stories 2 and 4
+
+[`postman/IAPC-story2-story4.postman_collection.json`](postman/IAPC-story2-story4.postman_collection.json)
+demonstrates Story 2 and Story 4 the same way: 21 requests through the gateway, each with tests.
+
+| Folder | What it shows |
+|---|---|
+| Story 2 / Task 1 | the allowlist; ingestion of a web page, a remote PDF and a repository README; a second run that skips unchanged sources; a batch in which two bad sources fail with their reason and the good one is still processed; clean text from each kind of source |
+| Story 2 / Task 2 | the default search sees only the latest version; an older version on request, with `valid_to`; 400 for an invalid `k` |
+| Story 4 / Task 1 | the reranker serves the pinned model; the top 20 reranked to the top 5, compared with the vector order; Story 3 filters passed on; 400 for invalid parameters; the golden-set evaluation; the vector order kept when the reranker is stopped (manual) |
+| Story 4 / Task 2 | a hit stitched with its neighbors and the overlap kept once; a single-chunk document; the token budget; no block mixing documents |
+
+Run it after the Story 1 and 3 collection, which ingests the PDFs. Request 4.1.5 (the evaluation) takes 1-3 minutes.
+Request 4.1.6 needs `docker compose stop reranker` before it and `docker compose start reranker` after it.
+
 ## How we work
 
 1. One branch per task, e.g. `s2-t1-internet-ingestion`. No direct pushes to `main`.
