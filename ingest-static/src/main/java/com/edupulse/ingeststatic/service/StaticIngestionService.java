@@ -170,11 +170,16 @@ public class StaticIngestionService {
         return sha256(input.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Random chunks plus automatic red flags, for the manual "20 random chunks" quality check. */
+    /**
+     * Random chunks of the static PDFs plus automatic red flags, for the manual "20 random chunks" quality check.
+     * Only Story 1 chunks are sampled: the Internet sources of Story 2 keep their older versions on purpose and may
+     * contain long words that are correct (German names in the Wikipedia table), so they would fail the Story 1 checks.
+     */
     public List<Map<String, Object>> sampleChunks(int n) {
         int limit = Math.max(1, Math.min(n, 100));
         return jdbcTemplate.query(
-                "SELECT content, metadata::text AS metadata FROM vector_store ORDER BY random() LIMIT ?",
+                "SELECT content, metadata::text AS metadata FROM vector_store "
+                        + "WHERE metadata->>'source_type' = ? ORDER BY random() LIMIT ?",
                 (rs, i) -> {
                     String content = rs.getString("content");
                     List<String> flags = new ArrayList<>();
@@ -188,7 +193,7 @@ public class StaticIngestionService {
                     row.put("flags", flags);
                     row.put("content", content);
                     return row;
-                }, limit);
+                }, ChunkMetadata.SOURCE_TYPE_STATIC, limit);
     }
 
     static boolean hasVeryLongWord(String content) {

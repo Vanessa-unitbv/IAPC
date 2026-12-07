@@ -111,7 +111,7 @@ Add a key there before using it in any service.
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/ingest/static/run` | Ingest every PDF in `INGEST_RESOURCES_DIR`; unchanged files are skipped |
-| GET | `/ingest/static/sample?n=20` | Random chunks with quality flags, for the manual check |
+| GET | `/ingest/static/sample?n=20` | Random chunks of the static PDFs with quality flags, for the manual check |
 | GET | `/ingest/static/status` | Service status |
 
 How a run treats each PDF in the folder (`doc_id` is the file name):
