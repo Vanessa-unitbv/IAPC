@@ -581,9 +581,9 @@
                       "    pm.expect(body.results.length).to.be.at.most(5);",
                       "    pm.expect(body.reranker.latency_ms).to.be.a(\"number\");",
                       "});",
-                      "pm.test(\"the answer (40 bps) is first, moved up from its vector-search rank\", function () {",
+                      "pm.test(\"the Singapore chunk is first, moved up from its vector-search rank\", function () {",
                       "    const first = pm.response.json().results[0];",
-                      "    pm.expect(first.text).to.include(\"40 bps\");",
+                      "    pm.expect(first.text).to.include(\"Singapore Deposit Insurance\");",
                       "    pm.expect(first.original_rank).to.be.above(1);",
                       "});"
                     ]
@@ -593,9 +593,9 @@
               "request": {
                 "method": "GET",
                 "header": [],
-                "description": "retrieval-pre returns the 20 nearest chunks (Story 3 normalization), the cross-encoder scores each (question, chunk) pair and the best 5 are kept. Each result shows rank, original_rank (vector search), rerank_score and vector_score.",
+                "description": "retrieval-pre returns the 20 nearest chunks (Story 3 normalization), the cross-encoder scores each (question, chunk) pair and the best 5 are kept. Each result shows rank, original_rank (vector search), rerank_score and vector_score. Only one chunk of the Wikipedia page is about Singapore: the reranker puts it first.",
                 "url": {
-                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings",
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=Up%20to%20what%20amount%20are%20deposits%20insured%20in%20Singapore",
                   "host": [
                     "{{gateway}}"
                   ],
@@ -607,7 +607,7 @@
                   "query": [
                     {
                       "key": "q",
-                      "value": "By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings"
+                      "value": "Up%20to%20what%20amount%20are%20deposits%20insured%20in%20Singapore"
                     }
                   ]
                 }
@@ -629,9 +629,9 @@
                       "    pm.expect(body.reranker.fallback_reason).to.include(\"switched off\");",
                       "    body.results.forEach(function (r) { pm.expect(r.original_rank).to.eql(r.rank); });",
                       "});",
-                      "pm.test(\"without reranking the answer is not first\", function () {",
+                      "pm.test(\"without reranking the Singapore chunk is not first\", function () {",
                       "    const results = pm.response.json().results;",
-                      "    const index = results.findIndex(function (r) { return r.text.indexOf(\"40 bps\") >= 0; });",
+                      "    const index = results.findIndex(function (r) { return r.text.indexOf(\"Singapore Deposit Insurance\") >= 0; });",
                       "    pm.expect(index).to.not.eql(0);",
                       "});"
                     ]
@@ -641,9 +641,9 @@
               "request": {
                 "method": "GET",
                 "header": [],
-                "description": "Compare with 4.1.1: in vector order the chunk with the answer is outside the top 5 (rank 10 in the golden-set run).",
+                "description": "Compare with 4.1.1: in vector order the Singapore chunk is lower in the list (rank 5 in the golden-set run).",
                 "url": {
-                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings&rerank=false",
+                  "raw": "{{gateway}}/retrieval-post/retrieval/context?q=Up%20to%20what%20amount%20are%20deposits%20insured%20in%20Singapore&rerank=false",
                   "host": [
                     "{{gateway}}"
                   ],
@@ -655,7 +655,7 @@
                   "query": [
                     {
                       "key": "q",
-                      "value": "By%20how%20much%20do%20loan%20spreads%20rise%20after%20banks%20downgrade%20their%20internal%20ratings"
+                      "value": "Up%20to%20what%20amount%20are%20deposits%20insured%20in%20Singapore"
                     },
                     {
                       "key": "rerank",

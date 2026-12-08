@@ -338,22 +338,25 @@ curl -X POST "http://localhost:8080/retrieval-post/retrieval/eval/rerank"
 
 #### Results
 
-Run on 6 December 2026: 30 questions, top 20 candidates, top 5 kept, `BAAI/bge-reranker-base` at the pinned
+Run on 8 December 2026: 30 questions, top 20 candidates, top 5 kept, `BAAI/bge-reranker-base` at the pinned
 revision, CPU only (Docker Desktop on a laptop).
 
-| | recall@5 | MRR@5 |
-|---|---|---|
-| Vector search only | 0.967 | 0.768 |
-| With the reranker | **1.000** | **0.942** |
-| Change | +0.033 | +0.174 |
+| | recall@5 | MRR@5 | answer ranked first |
+|---|---|---|---|
+| Vector search only | 1.000 | 0.801 | 20 of 30 |
+| With the reranker | 1.000 | **0.942** | **27 of 30** |
+| Change | 0 | +0.141 | +7 |
 
-- `candidate_recall` is 1.0: every answer was among the 20 candidates, and reranking moved it up. For example,
-  *By how much do loan spreads rise…* went from rank 10 (outside the top 5) to 1, *Singapore* from 5 to 1 and the
-  coverage limit from 3 to 1. One question lost ground: *Is there an extra fee for urgent payments?* went from 1 to 4.
+- Every answer was already in the vector top 5, so recall@5 cannot rise; the reranker moves the answer up. For
+  example *Singapore* went from rank 5 to 1, and the coverage limit and the euro-coin commission from 3 to 1. One
+  question lost ground: *Is there an extra fee for urgent payments?* went from 1 to 4.
+- An earlier version of the golden set accepted only "40 bps" for the loan-spread question, although the paper also
+  writes "40 basis points"; that run reported recall@5 0.967 and MRR@5 0.768 without reranking. The answer phrases
+  are worth checking whenever a question seems to fail.
 - Before long chunks were scored on their most relevant window, the same run gave recall@5 0.933 and MRR@5 0.792:
   answers near the end of a chunk were cut off at the model's 512 tokens.
-- **Added latency**: reranking takes 3.0 s on average per request (p50 3.4 s, p95 4.0 s, max 4.4 s) for 20
-  candidates on CPU, and well under a second when retrieval returns only a few candidates. `RERANK_CANDIDATES`
+- **Added latency**: reranking 20 candidates on CPU takes 3-4 s on average per request (p95 4-5.4 s over two runs,
+  one outlier of 13 s), and well under a second when retrieval returns only a few candidates. `RERANK_CANDIDATES`
   trades recall for speed; a GPU would cut it to tens of milliseconds.
 - No fallbacks and no questions without candidates.
 

@@ -110,7 +110,7 @@
     "id": "ratings-spreads",
     "question": "By how much do loan spreads rise after banks downgrade their internal ratings?",
     "relevant": [
-      { "doc_id": "Credit Ratings and Bank Lending.pdf", "contains": ["40 bps"] }
+      { "doc_id": "Credit Ratings and Bank Lending.pdf", "contains": ["40 bps", "40 basis points"] }
     ]
   },
   {
